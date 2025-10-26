@@ -1,0 +1,1520 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Joki Tugas Terpercaya - Sejak 2019</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/feather-icons/dist/feather.min.js"></script>
+    <!-- Library kompresi gambar di frontend -->
+    <script src="https://cdn.jsdelivr.net/npm/browser-image-compression@2.0.1/dist/browser-image-compression.js"></script>
+    
+    <!-- REVISI: Tambahkan Socket.IO Client Library -->
+    <script src="/socket.io/socket.io.js"></script>
+
+    <style>
+        body { font-family: 'Inter', sans-serif; scroll-behavior: smooth; }
+        .modal-backdrop { background-color: rgba(0, 0, 0, 0.6); }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+
+    <!-- Kontainer Aplikasi Utama -->
+    <div id="app-container">
+
+        <!-- ===== HALAMAN UTAMA (LANDING PAGE) ===== -->
+        <div id="homePage">
+            <header class="bg-white/80 backdrop-blur-lg fixed top-0 left-0 right-0 z-50 shadow-sm">
+                <div class="container mx-auto px-6 py-4 flex justify-between items-center">
+                    <a href="/" class="text-2xl font-extrabold text-blue-800">Joki Tugas Terpercaya</a>
+                    <nav class="hidden md:flex items-center space-x-6">
+                        <a href="/admin" class="text-slate-600 hover:text-blue-800 font-semibold">Login Admin</a>
+                        <a href="/freelance" class="text-slate-600 hover:text-blue-800 font-semibold">Login Freelancer</a>
+                        <a href="/freelance/register" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-full transition duration-300">Daftar Freelancer</a>
+                    </nav>
+                    <button class="md:hidden" onclick="document.getElementById('mobileMenu').classList.toggle('hidden')">
+                        <i data-feather="menu"></i>
+                    </button>
+                </div>
+                 <div id="mobileMenu" class="hidden md:hidden bg-white p-4 space-y-2">
+                    <a href="/admin" class="block py-2 text-slate-600 hover:text-blue-800 font-semibold">Login Admin</a>
+                    <a href="/freelance" class="block py-2 text-slate-600 hover:text-blue-800 font-semibold">Login Freelancer</a>
+                    <a href="/freelance/register" class="block mt-2 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-full text-center">Daftar Freelancer</a>
+                </div>
+            </header>
+
+            <main class="pt-24">
+                <section class="container mx-auto px-6 py-20 text-center">
+                    <h1 class="text-5xl md:text-6xl font-extrabold text-slate-900 leading-tight mb-4">
+                        Joki Tugas Terpercaya <br class="hidden md:block" /><span class="text-blue-700">Sejak 2019.</span>
+                    </h1>
+                    <p class="text-lg text-slate-600 max-w-2xl mx-auto mb-8">
+                        Kami menyediakan bantuan pengerjaan tugas dengan kualitas terjamin oleh para freelancer berpengalaman.
+                    </p>
+                    <div class="flex justify-center items-center gap-4">
+                        <a href="/freelance/register" class="bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 px-8 rounded-full transition duration-300 transform hover:scale-105">
+                            Jadi Freelancer
+                        </a>
+                        <a href="/freelance" class="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-3 px-8 rounded-full transition duration-300 transform hover:scale-105">
+                            Cari Tugas
+                        </a>
+                    </div>
+                </section>
+            </main>
+        </div>
+
+        <!-- HALAMAN LOGIN ADMIN -->
+        <div id="adminLoginPage" class="hidden min-h-screen flex items-center justify-center bg-slate-900 p-4">
+             <div class="w-full max-w-sm">
+                <a href="/" class="text-slate-300 hover:text-white font-semibold mb-4 flex items-center gap-2"><i data-feather="arrow-left" class="w-4 h-4"></i> Kembali</a>
+                <div class="bg-white p-8 rounded-2xl shadow-lg">
+                    <h2 class="text-2xl font-bold text-center text-slate-800 mb-1">Dashboard Admin</h2>
+                    <p class="text-center text-slate-500 mb-6">Akses khusus untuk administrator.</p>
+                    <form id="adminLoginForm">
+                        <div class="mb-4">
+                            <label for="adminEmail" class="block text-sm font-medium text-slate-600 mb-1">Email Admin</label>
+                            <input type="email" id="adminEmail" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                        </div>
+                        <div class="mb-6">
+                             <label for="adminPassword" class="block text-sm font-medium text-slate-600 mb-1">Password Admin</label>
+                            <input type="password" id="adminPassword" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                        </div>
+                        <button type="submit" id="adminLoginButton" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 px-4 rounded-lg transition duration-300">Login Admin</button>
+                        <p id="adminLoginError" class="text-red-500 text-sm mt-3 text-center hidden"></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- HALAMAN LOGIN FREELANCER -->
+        <div id="freelanceLoginPage" class="hidden min-h-screen flex items-center justify-center bg-slate-100 p-4">
+             <div class="w-full max-w-sm">
+                <a href="/" class="text-slate-600 hover:text-blue-800 font-semibold mb-4 flex items-center gap-2"><i data-feather="arrow-left" class="w-4 h-4"></i> Kembali</a>
+                <div class="bg-white p-8 rounded-2xl shadow-lg">
+                    <h2 class="text-2xl font-bold text-center text-slate-800 mb-1">Login Freelancer</h2>
+                    <p class="text-center text-slate-500 mb-6">Silakan login untuk mengakses dashboard.</p>
+                    <form id="freelanceLoginForm">
+                        <div class="mb-4">
+                            <label for="freelanceEmail" class="block text-sm font-medium text-slate-600 mb-1">Email</label>
+                            <input type="email" id="freelanceEmail" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                        </div>
+                        <div class="mb-6">
+                             <label for="freelancePassword" class="block text-sm font-medium text-slate-600 mb-1">Password</label>
+                            <input type="password" id="freelancePassword" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                        </div>
+                        <button type="submit" id="freelanceLoginButton" class="w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 px-4 rounded-lg transition duration-300">Login</button>
+                        <p id="freelanceLoginError" class="text-red-500 text-sm mt-3 text-center hidden"></p>
+                    </form>
+                     <p class="text-center text-sm text-slate-500 mt-4">
+                        Belum punya akun? <a href="/freelance/register" class="font-semibold text-blue-600 hover:underline">Daftar di sini</a>
+                    </p>
+                </div>
+            </div>
+        </div>
+        
+        <!-- HALAMAN DAFTAR FREELANCER -->
+        <div id="freelanceRegisterPage" class="hidden min-h-screen flex items-center justify-center bg-slate-100 p-4">
+             <div class="w-full max-w-md">
+                <a href="/freelance" class="text-slate-600 hover:text-blue-800 font-semibold mb-4 flex items-center gap-2"><i data-feather="arrow-left" class="w-4 h-4"></i> Kembali ke Login</a>
+                <div class="bg-white p-8 rounded-2xl shadow-lg">
+                    <h2 class="text-2xl font-bold text-center text-slate-800 mb-1">Daftar Freelancer Baru</h2>
+                    <p class="text-center text-slate-500 mb-6">Gabung dengan tim kami.</p>
+                    <form id="freelanceRegisterForm">
+                        <div class="space-y-4">
+                            <input type="text" id="register-name" placeholder="Nama Lengkap" class="w-full px-4 py-2 border border-slate-300 rounded-lg" required>
+                            <input type="email" id="register-email" placeholder="Email Aktif" class="w-full px-4 py-2 border border-slate-300 rounded-lg" required>
+                            <input type="text" id="register-hp" placeholder="Nomor HP (cth: 0812...)" class="w-full px-4 py-2 border border-slate-300 rounded-lg" required>
+                            <input type="password" id="register-password" placeholder="Kata Sandi" class="w-full px-4 py-2 border border-slate-300 rounded-lg" required>
+                            <div>
+                                <label for="register-pic" class="text-sm font-medium">Foto Profil</label>
+                                <input type="file" id="register-pic" class="mt-1 block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" accept="image/*" required>
+                            </div>
+                        </div>
+                        <button type="submit" id="registerButton" class="w-full mt-6 bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 px-4 rounded-lg transition duration-300">Daftar & Verifikasi</button>
+                        <p id="registerError" class="text-red-500 text-sm mt-3 text-center hidden"></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- HALAMAN VERIFIKASI OTP HP -->
+        <div id="verifyOtpPage" class="hidden min-h-screen flex items-center justify-center bg-slate-100 p-4">
+            <div class="w-full max-w-sm">
+                <div class="bg-white p-8 rounded-2xl shadow-lg">
+                    <h2 class="text-2xl font-bold text-center text-slate-800 mb-1">Verifikasi Nomor HP</h2>
+                    <p class="text-center text-slate-500 mb-6">Kami telah mengirimkan kode OTP ke nomor WhatsApp Anda. Silakan masukkan di bawah.</p>
+                    <form id="verifyOtpForm">
+                        <input type="hidden" id="verify-hp-email">
+                        <div class="mb-4">
+                            <label for="otp-code" class="block text-sm font-medium text-slate-600 mb-1">Kode OTP</label>
+                            <input type="text" id="otp-code" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                        </div>
+                        <button type="submit" id="verifyOtpButton" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg transition duration-300">Verifikasi HP</button>
+                        <p id="verifyError" class="text-red-500 text-sm mt-3 text-center hidden"></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+        
+        <!-- HALAMAN VERIFIKASI EMAIL -->
+        <div id="emailVerifyPage" class="hidden min-h-screen flex items-center justify-center bg-slate-100 p-4">
+            <div class="w-full max-w-sm">
+                <div class="bg-white p-8 rounded-2xl shadow-lg">
+                    <h2 class="text-2xl font-bold text-center text-slate-800 mb-1">Verifikasi Email</h2>
+                    <p class="text-center text-slate-500 mb-6">Cek email Anda untuk kode verifikasi 6 digit, lalu masukkan di bawah ini.</p>
+                    <form id="verifyEmailForm">
+                        <input type="hidden" id="verify-email-field">
+                        <div class="mb-4">
+                            <label for="email-otp-code" class="block text-sm font-medium text-slate-600 mb-1">Kode Verifikasi Email</label>
+                            <input type="text" id="email-otp-code" class="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" required>
+                        </div>
+                        <button type="submit" id="verifyEmailButton" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg transition duration-300">Verifikasi Email</button>
+                        <p id="verifyEmailError" class="text-red-500 text-sm mt-3 text-center hidden"></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- HALAMAN DASHBOARD ADMIN -->
+        <div id="adminPage" class="hidden min-h-screen bg-slate-100">
+            <header class="bg-white shadow-sm sticky top-0 z-40">
+                <div class="container mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center">
+                    <h1 class="text-2xl font-bold text-slate-900">Dashboard Admin</h1>
+                    <button onclick="logout(true)" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg flex items-center gap-2"><i data-feather="log-out" class="w-4 h-4"></i><span class="hidden sm:inline">Logout</span></button>
+                </div>
+            </header>
+            <main class="p-4 sm:p-6 lg:p-8 container mx-auto">
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                    <!-- Kolom Form Input Tugas -->
+                    <div class="lg:col-span-1">
+                        <div class="bg-white p-6 rounded-xl shadow-md">
+                            <h2 class="text-xl font-bold mb-4">Input Tugas Baru</h2>
+                            <form id="newTaskForm" class="space-y-4">
+                                <div>
+                                    <label for="task-title" class="text-sm font-medium">Judul Tugas</label>
+                                    <input type="text" id="task-title" class="mt-1 w-full p-2 border rounded-lg" required>
+                                </div>
+                                <div>
+                                    <label for="task-fee" class="text-sm font-medium">Biaya (Rp)</label>
+                                    <input type="number" id="task-fee" class="mt-1 w-full p-2 border rounded-lg" required>
+                                </div>
+                                <div>
+                                    <label for="task-deadline" class="text-sm font-medium">Deadline (Tanggal dan Jam)</label>
+                                    <input type="datetime-local" id="task-deadline" class="mt-1 w-full p-2 border rounded-lg" required>
+                                </div>
+                                <div>
+                                    <label for="task-customer-phone" class="text-sm font-medium">Nomor WA Pelanggan</label>
+                                    <input type="text" id="task-customer-phone" placeholder="Contoh: 081234567890" class="mt-1 w-full p-2 border rounded-lg" required>
+                                </div>
+                                <div>
+                                    <label for="task-details" class="text-sm font-medium">Ketentuan Tugas</label>
+                                    <textarea id="task-details" rows="4" class="mt-1 w-full p-2 border rounded-lg" required></textarea>
+                                </div>
+                                <div>
+                                    <label for="task-file" class="text-sm font-medium">File Lampiran (jika ada)</label>
+                                    <input type="file" id="task-file" class="mt-1 block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                                    <p id="file-compression-status" class="text-xs text-slate-500 mt-1"></p>
+                                </div>
+                                <button type="submit" id="createTaskButton" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-lg">Posting Tugas</button>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- Kolom Tabel Card Pelanggan/Tugas -->
+                    <div class="lg:col-span-2">
+                        <div class="bg-white p-6 rounded-xl shadow-md">
+                            <h2 class="text-xl font-bold mb-4">Daftar Semua Tugas</h2>
+                            <div id="admin-task-list" class="space-y-4 max-h-[70vh] overflow-y-auto">
+                                <!-- Daftar tugas akan dimuat di sini -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+
+        <!-- HALAMAN DASHBOARD FREELANCER -->
+        <div id="freelancePage" class="hidden min-h-screen bg-slate-100">
+             <header class="bg-white shadow-sm sticky top-0 z-40">
+                 <div class="container mx-auto px-4 sm:px-6 lg:px-8 py-4 flex justify-between items-center">
+                    <h1 id="freelance-welcome" class="text-xl sm:text-2xl font-bold text-slate-900">Dashboard Freelancer</h1>
+                    <button onclick="logout(false)" class="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg flex items-center gap-2"><i data-feather="log-out" class="w-4 h-4"></i><span class="hidden sm:inline">Logout</span></button>
+                </div>
+            </header>
+            
+            <main class="container mx-auto p-4 sm:p-6 lg:p-8">
+                <div class="flex flex-col md:flex-row gap-8">
+                    <!-- Sidebar Navigasi Freelancer -->
+                    <aside class="w-full md:w-1/4 lg:w-1/5">
+                        <nav class="freelance-sidebar flex flex-row md:flex-col overflow-x-auto md:overflow-x-visible bg-white p-2 rounded-xl shadow-md space-x-2 md:space-x-0 md:space-y-1">
+                            <a href="#" onclick="showFreelanceTab('tasks', this); return false;" class="active flex items-center gap-3 p-3 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap"><i data-feather="briefcase" class="w-5 h-5"></i><span>Pilih Tugas</span></a>
+                            <a href="#" onclick="showFreelanceTab('my-tasks', this); return false;" class="flex items-center gap-3 p-3 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap"><i data-feather="check-square" class="w-5 h-5"></i><span>Tugas Saya</span></a>
+                            <a href="#" onclick="showFreelanceTab('profile', this); return false;" class="flex items-center gap-3 p-3 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap"><i data-feather="user" class="w-5 h-5"></i><span>Profil</span></a>
+                            <a href="#" onclick="showFreelanceTab('earnings', this); return false;" class="flex items-center gap-3 p-3 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap"><i data-feather="dollar-sign" class="w-5 h-5"></i><span>Pendapatan</span></a>
+                            <a href="#" onclick="showFreelanceTab('help', this); return false;" class="flex items-center gap-3 p-3 rounded-lg hover:bg-slate-100 transition-colors whitespace-nowrap"><i data-feather="help-circle" class="w-5 h-5"></i><span>Bantuan</span></a>
+                        </nav>
+                    </aside>
+
+                    <!-- Konten Utama Freelancer -->
+                    <div class="w-full md:w-3/4 lg:w-4/5">
+                        <div id="freelance-content-area">
+                            <!-- Tab Pilih Tugas -->
+                            <div id="freelance-tab-tasks" class="freelance-tab-content">
+                                <h2 class="text-2xl font-bold mb-4">Tugas yang Tersedia</h2>
+                                <div id="public-task-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                    <!-- Daftar tugas publik akan dimuat di sini -->
+                                </div>
+                            </div>
+                            <!-- Tab Tugas Saya -->
+                            <div id="freelance-tab-my-tasks" class="freelance-tab-content hidden">
+                               <h2 class="text-2xl font-bold mb-4">Tugas yang Sedang Dikerjakan</h2>
+                                <div id="my-task-list" class="space-y-4">
+                                    <!-- Daftar tugas pribadi akan dimuat di sini -->
+                                </div>
+                            </div>
+                            <!-- Tab Profil Saya -->
+                            <div id="freelance-tab-profile" class="freelance-tab-content hidden">
+                                <div id="profile-view-section" class="bg-white p-6 rounded-xl shadow-md">
+                                    <!-- Konten profil akan dimuat di sini oleh JavaScript -->
+                                </div>
+                                <div id="profile-edit-section" class="hidden mt-8 bg-white p-6 rounded-xl shadow-md">
+                                    <h3 class="text-xl font-bold mb-4">Edit Profil</h3>
+                                    <form id="profileEditForm" class="space-y-4">
+                                        <div>
+                                            <label for="edit-profile-name" class="text-sm font-medium">Nama Lengkap</label>
+                                            <input type="text" id="edit-profile-name" class="mt-1 w-full p-2 border rounded-lg" required>
+                                        </div>
+                                        <div>
+                                            <label for="edit-profile-email" class="text-sm font-medium">Email (tidak dapat diubah)</label>
+                                            <input type="email" id="edit-profile-email" class="mt-1 w-full p-2 border rounded-lg bg-slate-100" readonly>
+                                        </div>
+                                        <div>
+                                            <label for="edit-profile-hp" class="text-sm font-medium">Nomor HP</label>
+                                            <input type="text" id="edit-profile-hp" class="mt-1 w-full p-2 border rounded-lg" required>
+                                        </div>
+                                        <div id="hp-verification-section" class="hidden space-y-2 rounded-lg border border-yellow-300 bg-yellow-50 p-3">
+                                            <p class="text-sm font-medium text-yellow-800">Nomor HP Anda belum terverifikasi.</p>
+                                            <button type="button" onclick="sendVerification('hp')" id="sendHpOtpBtn" class="w-full text-sm bg-yellow-400 hover:bg-yellow-500 text-yellow-900 font-bold py-2 px-3 rounded-lg">Kirim Kode OTP ke WA</button>
+                                            <div class="flex gap-2" id="hp-verify-inputs" class="hidden">
+                                                <input type="text" id="hp-otp-code" placeholder="Kode OTP" class="w-full p-2 border rounded-lg">
+                                                <button type="button" onclick="submitVerification('hp')" id="verifyHpBtn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg">Verifikasi</button>
+                                            </div>
+                                        </div>
+
+                                        <div id="email-verification-section" class="hidden space-y-2 rounded-lg border border-yellow-300 bg-yellow-50 p-3">
+                                            <p class="text-sm font-medium text-yellow-800">Email Anda belum terverifikasi.</p>
+                                            <button type="button" onclick="sendVerification('email')" id="sendEmailOtpBtn" class="w-full text-sm bg-yellow-400 hover:bg-yellow-500 text-yellow-900 font-bold py-2 px-3 rounded-lg">Kirim Kode Verifikasi ke Email</button>
+                                            <div class="flex gap-2" id="email-verify-inputs" class="hidden">
+                                                <input type="text" id="email-otp-code-profile" placeholder="Kode Verifikasi" class="w-full p-2 border rounded-lg">
+                                                <button type="button" onclick="submitVerification('email')" id="verifyEmailBtn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg">Verifikasi</button>
+                                            </div>
+                                        </div>
+
+                                        <div>
+                                            <label for="edit-profile-password" class="text-sm font-medium">Kata Sandi Baru (kosongkan jika tidak ingin diubah)</label>
+                                            <input type="password" id="edit-profile-password" class="mt-1 w-full p-2 border rounded-lg">
+                                        </div>
+                                        <div>
+                                            <label for="edit-profile-pic" class="text-sm font-medium">Ganti Foto Profil</label>
+                                            <input type="file" id="edit-profile-pic" class="mt-1 block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" accept="image/*">
+                                        </div>
+                                        <div class="flex gap-4 pt-4">
+                                            <button type="button" onclick="toggleProfileEdit(false)" class="w-full bg-slate-200 hover:bg-slate-300 font-bold py-2 rounded-lg">Batal</button>
+                                            <button type="submit" id="saveProfileButton" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded-lg">Simpan Perubahan</button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+                            <div id="freelance-tab-earnings" class="freelance-tab-content hidden"><h2 class="text-2xl font-bold mb-4">Pendapatan</h2><p>Fitur ini sedang dalam pengembangan.</p></div>
+                            <div id="freelance-tab-help" class="freelance-tab-content hidden"><h2 class="text-2xl font-bold mb-4">Bantuan</h2><p>Fitur ini sedang dalam pengembangan.</p></div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+
+    </div>
+
+    <!-- MODAL & UI Elements -->
+    <div id="toast-container" class="fixed top-5 right-5 z-[100] space-y-2 w-full max-w-xs"></div>
+    
+    <div id="confirmModal" class="fixed inset-0 z-[100] items-center justify-center hidden modal-backdrop">
+        <div class="bg-white rounded-lg shadow-2xl w-full max-w-sm m-4 p-6 text-center">
+            <h3 class="text-lg font-bold mb-4" id="confirmModalTitle">Konfirmasi</h3>
+            <p id="confirmModalMessage" class="text-slate-600 mb-6"></p>
+            <div class="flex justify-center gap-3">
+                <button id="confirmCancelBtn" class="bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 px-6 rounded-lg">Batal</button>
+                <button id="confirmOkBtn" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-6 rounded-lg">Ya</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- REVISI: Modal Chat Pelanggan dengan Form Kirim -->
+    <div id="chatModal" class="fixed inset-0 z-50 items-center justify-center hidden modal-backdrop">
+        <div class="bg-white rounded-lg shadow-2xl w-full max-w-md max-h-[80vh] m-4 flex flex-col">
+            <div class="p-4 flex justify-between items-center border-b">
+                <h3 class="text-lg font-bold" id="chat-modal-title">Riwayat Chat Pelanggan</h3>
+                <div class="flex items-center gap-2">
+                    <button id="chat-refresh-button" class="text-slate-500 hover:text-blue-600 p-1 rounded-full"><i data-feather="refresh-cw" class="w-4 h-4"></i></button>
+                    <button onclick="closeModal('chatModal')" class="text-slate-500 hover:text-slate-800 text-3xl font-bold">&times;</button>
+                </div>
+            </div>
+            
+                       <div id="chat-modal-content" class="p-4 overflow-y-auto space-y-3 flex-1 bg-slate-100">
+                </div>
+
+            <div class="p-4 border-t bg-slate-50">
+                <p id="chat-file-preview" class="text-sm text-slate-600 mb-2 hidden truncate"></p>
+<form id="chatSendForm" class="flex items-center gap-2">
+                    <input type="file" id="chat-file-input" class="hidden">
+                    <button type="button" id="chat-attach-button" class="text-slate-500 hover:text-blue-600 p-2 rounded-lg">
+                        <i data-feather="paperclip" class="w-5 h-5"></i>
+                    </button>
+                    <input type="text" id="chat-message-input" class="w-full p-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Ketik pesan...">
+                    <button type="submit" id="chat-send-button" class="bg-blue-600 hover:bg-blue-700 text-white p-2 rounded-lg">
+                        <i data-feather="send" class="w-5 h-5"></i>
+         
+           </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div id="freelanceTaskDetailModal" class="fixed inset-0 z-50 items-center justify-center hidden modal-backdrop">
+        <div class="bg-white rounded-lg shadow-2xl w-full max-w-lg max-h-[80vh] m-4 flex flex-col">
+            <div class="p-4 flex justify-between items-center border-b">
+                <h3 class="text-lg font-bold" id="freelanceDetailTitle">Detail Tugas</h3>
+                <button onclick="closeModal('freelanceTaskDetailModal')" class="text-slate-500 hover:text-slate-800 text-3xl font-bold">&times;</button>
+            </div>
+            <div id="freelanceDetailContent" class="p-6 overflow-y-auto space-y-3">
+                <!-- Konten detail tugas -->
+            </div>
+        </div>
+    </div>
+
+    <div id="adminTaskDetailModal" class="fixed inset-0 z-50 items-center justify-center hidden modal-backdrop">
+        <div class="bg-white rounded-lg shadow-2xl w-full max-w-lg max-h-[80vh] m-4 flex flex-col">
+            <div class="p-4 flex justify-between items-center border-b">
+                <h3 class="text-lg font-bold" id="adminDetailTitle">Detail Tugas</h3>
+                <button onclick="closeModal('adminTaskDetailModal')" class="text-slate-500 hover:text-slate-800 text-3xl font-bold">&times;</button>
+            </div>
+            <form id="adminTaskEditForm" class="p-6 overflow-y-auto space-y-4">
+                <input type="hidden" id="edit-task-id">
+                <div>
+                    <label for="edit-task-title" class="text-sm font-medium">Judul Tugas</label>
+                    <input type="text" id="edit-task-title" class="mt-1 w-full p-2 border rounded-lg" required>
+                </div>
+                <div>
+                    <label for="edit-task-fee" class="text-sm font-medium">Biaya (Rp)</label>
+                    <input type="number" id="edit-task-fee" class="mt-1 w-full p-2 border rounded-lg" required>
+                </div>
+                <div>
+                    <label for="edit-task-deadline" class="text-sm font-medium">Deadline</label>
+                    <input type="datetime-local" id="edit-task-deadline" class="mt-1 w-full p-2 border rounded-lg" required>
+                </div>
+                <div>
+                    <label for="edit-task-customer-phone" class="text-sm font-medium">Nomor WA Pelanggan</label>
+                    <input type="text" id="edit-task-customer-phone" class="mt-1 w-full p-2 border rounded-lg" required>
+                </div>
+                <div>
+                    <label for="edit-task-details" class="text-sm font-medium">Ketentuan Tugas</label>
+                    <textarea id="edit-task-details" rows="4" class="mt-1 w-full p-2 border rounded-lg" required></textarea>
+                </div>
+                <div>
+                    <p class="text-sm font-medium">File Lampiran Saat Ini:</p>
+                    <div id="edit-task-current-file" class="text-sm text-blue-600"></div>
+                </div>
+                <button type="submit" id="adminUpdateTaskButton" class="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-4 rounded-lg">Simpan Perubahan</button>
+            </form>
+        </div>
+    </div>
+<script>
+// --- GLOBAL STATE ---
+const pages = ['homePage', 'adminLoginPage', 'freelanceLoginPage', 'freelanceRegisterPage', 'verifyOtpPage', 'emailVerifyPage', 'adminPage', 'freelancePage'];
+let confirmCallback = null;
+let compressedFile = null;
+let currentChatTaskId = null; 
+let currentChatLastDate = null; 
+let socket = null;
+
+
+// --- UTILITIES (Toast, Modal, etc.) ---
+function showToast(message, type = 'info') {
+    const container = document.getElementById('toast-container');
+    const toast = document.createElement('div');
+    const colors = {
+        success: 'bg-green-500', error: 'bg-red-500', 
+        info: 'bg-blue-500', warning: 'bg-yellow-500'
+    };
+    toast.className = `w-full max-w-xs p-4 text-white rounded-lg shadow-lg ${colors[type] || colors['info']}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(() => { toast.remove() }, 4000);
+}
+
+function showConfirm(message, onConfirm, title = 'Anda yakin?', okButtonText = 'Ya') {
+    document.getElementById('confirmModalMessage').textContent = message;
+    document.getElementById('confirmModalTitle').textContent = title;
+    document.getElementById('confirmOkBtn').textContent = okButtonText;
+    const confirmModal = document.getElementById('confirmModal');
+    confirmModal.classList.remove('hidden');
+    confirmModal.classList.add('flex');
+    confirmCallback = onConfirm;
+}
+
+document.getElementById('confirmOkBtn').addEventListener('click', () => {
+    if (typeof confirmCallback === 'function') confirmCallback();
+    closeConfirm();
+});
+document.getElementById('confirmCancelBtn').addEventListener('click', () => closeConfirm());
+
+function closeConfirm() {
+    document.getElementById('confirmModal').classList.add('hidden');
+    document.getElementById('confirmModal').classList.remove('flex');
+    confirmCallback = null;
+}
+
+function closeModal(modalId) { 
+    document.getElementById(modalId).classList.add('hidden'); 
+    document.getElementById(modalId).classList.remove('flex'); 
+    if (modalId === 'chatModal') {
+        currentChatTaskId = null;
+        currentChatLastDate = null;
+    }
+}
+	
+// --- ROUTING & PAGE MANAGEMENT ---
+function handleRouting() {
+    const path = window.location.pathname;
+    let pageIdToShow = 'homePage';
+
+    if (path === '/admin') {
+        pageIdToShow = localStorage.getItem('joki_admin_token') ? 'adminPage' : 'adminLoginPage';
+    } else if (path === '/freelance') {
+        pageIdToShow = localStorage.getItem('joki_freelance_token') ? 'freelancePage' : 'freelanceLoginPage';
+    } else if (path === '/freelance/register') {
+        pageIdToShow = 'freelanceRegisterPage';
+    } else if (path === '/freelance/verify-hp') {
+        pageIdToShow = 'verifyOtpPage';
+    } else if (path === '/freelance/verify-email') {
+        pageIdToShow = 'emailVerifyPage';
+    }
+    showPage(pageIdToShow);
+}
+
+function showPage(pageId) {
+    pages.forEach(id => document.getElementById(id).classList.add('hidden'));
+    const page = document.getElementById(pageId);
+    if (page) {
+        page.classList.remove('hidden');
+    }
+    window.scrollTo(0, 0);
+
+    if (pageId === 'adminPage') loadAdminDashboard();
+    if (pageId === 'freelancePage') loadFreelanceDashboard();
+}
+
+function handleLinkClick(event) {
+    const anchor = event.currentTarget;
+    if (anchor.target === '_blank' || event.metaKey || event.ctrlKey) return;
+    
+    event.preventDefault();
+    const targetUrl = new URL(anchor.href);
+    if(window.location.pathname !== targetUrl.pathname) {
+        window.history.pushState({}, '', targetUrl.pathname);
+        handleRouting();
+    }
+}
+
+// --- AUTHENTICATION ---
+function logout(isAdmin) {
+    const key = isAdmin ? 'joki_admin_token' : 'joki_freelance_token';
+    localStorage.removeItem(key);
+    if (!isAdmin) {
+        localStorage.removeItem('joki_freelance_user');
+    }
+    if (socket) {
+        socket.disconnect(); // REVISI: Tutup koneksi socket saat logout
+    }
+    window.location.pathname = '/';
+}
+
+// Admin Login
+document.getElementById('adminLoginForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const email = document.getElementById('adminEmail').value;
+    const password = document.getElementById('adminPassword').value;
+    const errorEl = document.getElementById('adminLoginError');
+    const buttonEl = document.getElementById('adminLoginButton');
+    
+    buttonEl.disabled = true; buttonEl.textContent = 'Memproses...';
+    errorEl.classList.add('hidden');
+
+    try {
+        const response = await fetch(`/api/admin/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password })
+        });
+        const result = await response.json();
+        if (result.success) {
+            localStorage.setItem('joki_admin_token', result.token);
+            window.location.pathname = '/admin';
+        } else {
+            throw new Error(result.message || 'Email atau password salah.');
+        }
+    } catch (error) {
+         errorEl.textContent = error.message;
+         errorEl.classList.remove('hidden');
+    } finally {
+         buttonEl.disabled = false; buttonEl.textContent = 'Login Admin';
+    }
+});
+
+// Freelancer Login
+document.getElementById('freelanceLoginForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const email = document.getElementById('freelanceEmail').value;
+    const password = document.getElementById('freelancePassword').value;
+    const errorEl = document.getElementById('freelanceLoginError');
+    const buttonEl = document.getElementById('freelanceLoginButton');
+    
+    buttonEl.disabled = true; buttonEl.textContent = 'Memproses...';
+    errorEl.classList.add('hidden');
+
+    try {
+        const response = await fetch(`/api/freelance/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password })
+        });
+        const result = await response.json();
+        if (result.success) {
+            localStorage.setItem('joki_freelance_token', result.token);
+            localStorage.setItem('joki_freelance_user', JSON.stringify(result.user));
+            window.location.pathname = '/freelance';
+        } else {
+            throw new Error(result.message || 'Email atau password salah.');
+        }
+    } catch (error) {
+         errorEl.textContent = error.message;
+         errorEl.classList.remove('hidden');
+    } finally {
+         buttonEl.disabled = false; buttonEl.textContent = 'Login';
+    }
+});
+
+// Freelancer Register
+document.getElementById('freelanceRegisterForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const errorEl = document.getElementById('registerError');
+    const buttonEl = document.getElementById('registerButton');
+    buttonEl.disabled = true; buttonEl.textContent = 'Mendaftar...';
+    errorEl.classList.add('hidden');
+
+    const formData = new FormData();
+    formData.append('name', document.getElementById('register-name').value);
+    formData.append('email', document.getElementById('register-email').value);
+    formData.append('hp', document.getElementById('register-hp').value);
+    formData.append('password', document.getElementById('register-password').value);
+    formData.append('profilePic', document.getElementById('register-pic').files[0]);
+
+    try {
+        const response = await fetch(`/api/freelance/register`, {
+            method: 'POST',
+            body: formData
+        });
+        const result = await response.json();
+        if (result.success) {
+            showToast('Pendaftaran berhasil! Kode OTP telah dikirim ke WA Anda.', 'success');
+            document.getElementById('verify-hp-email').value = document.getElementById('register-email').value;
+            window.history.pushState({}, '', '/freelance/verify-hp');
+            handleRouting();
+        } else {
+            throw new Error(result.message || 'Gagal mendaftar.');
+        }
+    } catch (error) {
+        errorEl.textContent = error.message;
+        errorEl.classList.remove('hidden');
+    } finally {
+        buttonEl.disabled = false; buttonEl.textContent = 'Daftar & Verifikasi';
+    }
+});
+
+// Verify OTP HP
+document.getElementById('verifyOtpForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const errorEl = document.getElementById('verifyError');
+    const buttonEl = document.getElementById('verifyOtpButton');
+    buttonEl.disabled = true; buttonEl.textContent = 'Memverifikasi...';
+    errorEl.classList.add('hidden');
+    const payload = {
+        email: document.getElementById('verify-hp-email').value,
+        otp: document.getElementById('otp-code').value,
+    };
+    try {
+        const response = await fetch('/api/freelance/verify-hp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+        if(result.success) {
+            showToast('Verifikasi HP berhasil! Lanjutkan verifikasi email.', 'success');
+            document.getElementById('verify-email-field').value = payload.email;
+            window.history.pushState({}, '', '/freelance/verify-email');
+            handleRouting();
+        } else {
+            throw new Error(result.message || 'Verifikasi gagal.');
+        }
+    } catch (error) {
+        errorEl.textContent = error.message;
+        errorEl.classList.remove('hidden');
+    } finally {
+        buttonEl.disabled = false; buttonEl.textContent = 'Verifikasi HP';
+    }
+});
+
+// Verify Email Code
+document.getElementById('verifyEmailForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const errorEl = document.getElementById('verifyEmailError');
+    const buttonEl = document.getElementById('verifyEmailButton');
+    buttonEl.disabled = true; buttonEl.textContent = 'Memverifikasi...';
+    errorEl.classList.add('hidden');
+    const payload = {
+        email: document.getElementById('verify-email-field').value,
+        otp: document.getElementById('email-otp-code').value,
+    };
+    try {
+        const response = await fetch('/api/freelance/verify-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+        if(result.success) {
+            showToast('Verifikasi email berhasil! Akun Anda telah aktif.', 'success');
+            setTimeout(() => {
+                window.location.pathname = '/freelance';
+            }, 1500);
+        } else {
+            throw new Error(result.message || 'Verifikasi email gagal.');
+        }
+    } catch (error) {
+        errorEl.textContent = error.message;
+        errorEl.classList.remove('hidden');
+    } finally {
+        buttonEl.disabled = false; buttonEl.textContent = 'Verifikasi Email';
+    }
+});
+
+// --- ADMIN DASHBOARD ---
+async function loadAdminDashboard() {
+    await fetchAndRenderAdminTasks();
+}
+
+async function fetchAndRenderAdminTasks() {
+    const taskListEl = document.getElementById('admin-task-list');
+    taskListEl.innerHTML = '<p class="text-slate-500">Memuat tugas...</p>';
+    try {
+        const response = await fetch('/api/tasks/all', {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_admin_token')}` }
+        });
+        if (!response.ok) {
+            if (response.status === 401) window.location.pathname = '/admin';
+            throw new Error('Gagal memuat tugas.');
+        }
+        const tasks = await response.json();
+        if (tasks.length === 0) {
+            taskListEl.innerHTML = '<p class="text-slate-500 text-center">Belum ada tugas yang diinput.</p>';
+            return;
+        }
+        taskListEl.innerHTML = tasks.map(task => `
+            <div class="border rounded-lg p-4 bg-slate-50">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <p class="font-bold text-lg">${task.title}</p>
+                       <p class="text-sm text-slate-500">ID: ${task.id}</p>
+                    </div>
+                    <span class="text-lg font-bold text-green-600">Rp ${new Intl.NumberFormat('id-ID').format(task.fee)}</span>
+                </div>
+                <div class="mt-2 text-xs space-y-1">
+                    <p><strong>Deadline:</strong> ${new Date(task.deadline).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+                    <p><strong>Status:</strong> <span class="font-semibold ${task.status === 'open' ? 'text-blue-600' : 'text-orange-600'}">${task.status === 'open' ? 'Terbuka' : `Diambil oleh ${task.freelancerName || 'N/A'}`}</span></p>
+                </div>
+                <div class="mt-3 border-t pt-3 flex justify-end">
+                    <button onclick="openAdminTaskDetail('${task.id}')" class="bg-blue-100 hover:bg-blue-200 text-blue-800 text-xs font-bold py-2 px-3 rounded-lg">
+                        Detail / Edit
+                    </button>
+                </div>
+            </div>
+        `).join('');
+    } catch (error) {
+        taskListEl.innerHTML = `<p class="text-red-500">${error.message}</p>`;
+    }
+}
+
+document.getElementById('task-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) {
+        compressedFile = null;
+        document.getElementById('file-compression-status').textContent = '';
+        return;
+    }
+    const statusEl = document.getElementById('file-compression-status');
+    statusEl.textContent = 'Mengompres file...';
+    try {
+        const options = {
+            maxSizeMB: 2,
+            maxWidthOrHeight: 1920,
+            useWebWorker: true
+        }
+        compressedFile = await imageCompression(file, options);
+        statusEl.textContent = `Kompresi selesai. Ukuran baru: ${(compressedFile.size / 1024 / 1024).toFixed(2)} MB.`;
+    } catch (error) {
+        console.error(error);
+        statusEl.textContent = 'Gagal mengompres file.';
+        compressedFile = null;
+    }
+});
+
+document.getElementById('newTaskForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const button = document.getElementById('createTaskButton');
+    button.disabled = true;
+    button.textContent = 'Memposting...';
+    const formData = new FormData();
+    formData.append('title', document.getElementById('task-title').value);
+    formData.append('fee', document.getElementById('task-fee').value);
+    formData.append('deadline', document.getElementById('task-deadline').value);
+    formData.append('customerPhone', document.getElementById('task-customer-phone').value);
+    formData.append('details', document.getElementById('task-details').value);
+    if (compressedFile) {
+        formData.append('attachment', compressedFile, compressedFile.name);
+    }
+    try {
+        const response = await fetch('/api/tasks', {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_admin_token')}` },
+            body: formData
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || 'Gagal membuat tugas.');
+        showToast('Tugas baru berhasil diposting!', 'success');
+        this.reset();
+        compressedFile = null;
+        document.getElementById('file-compression-status').textContent = '';
+        await fetchAndRenderAdminTasks();
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        button.disabled = false;
+        button.textContent = 'Posting Tugas';
+    }
+});
+
+// --- FREELANCE DASHBOARD ---
+function showFreelanceTab(tabId, element) {
+    document.querySelectorAll('.freelance-tab-content').forEach(tab => tab.classList.add('hidden'));
+    document.getElementById(`freelance-tab-${tabId}`).classList.remove('hidden');
+    document.querySelectorAll('.freelance-sidebar a').forEach(link => link.classList.remove('active', 'bg-slate-100'));
+    element.classList.add('active', 'bg-slate-100');
+    if(tabId === 'tasks') fetchPublicTasks();
+    if(tabId === 'my-tasks') fetchMyTasks();
+    if(tabId === 'profile') fetchAndRenderProfile();
+}
+
+async function loadFreelanceDashboard() {
+    const user = JSON.parse(localStorage.getItem('joki_freelance_user'));
+    document.getElementById('freelance-welcome').textContent = `Selamat Datang, ${user.name}!`;
+    
+    // REVISI: Inisialisasi Socket.IO saat dashboard dimuat
+    initSocket();
+    
+    showFreelanceTab('tasks', document.querySelector('.freelance-sidebar a'));
+}
+
+async function fetchPublicTasks() {
+    const listEl = document.getElementById('public-task-list');
+    listEl.innerHTML = '<p class="text-slate-500">Memuat tugas...</p>';
+     try {
+        const response = await fetch('/api/tasks', {
+             headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` }
+        });
+        if (!response.ok) {
+            if (response.status === 401) window.location.pathname = '/freelance';
+            throw new Error('Gagal memuat tugas.');
+        }
+        const tasks = await response.json();
+        if (tasks.length === 0) {
+            listEl.innerHTML = '<p class="text-slate-500 text-center col-span-full">Saat ini tidak ada tugas yang tersedia.</p>';
+            return;
+        }
+        listEl.innerHTML = tasks.map(task => `
+            <div class="bg-white p-5 rounded-xl shadow-lg flex flex-col justify-between h-full transform transition-all hover:scale-[1.02]">
+                <div class="flex-grow">
+                    <h3 class="font-bold text-lg text-slate-800">${task.title}</h3>
+                    <div class="flex items-center gap-2 mt-1 text-xs text-slate-500">
+                        <i data-feather="calendar" class="w-4 h-4"></i>
+                        <span>Deadline: ${new Date(task.deadline).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                    </div>
+                    <p class="my-3 font-extrabold text-green-600 text-2xl">Rp ${new Intl.NumberFormat('id-ID').format(task.fee)}</p>
+                    <p class="text-sm text-slate-600 line-clamp-4">${task.details}</p>
+                </div>
+                <button onclick="claimTask('${task.id}')" class="mt-4 w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-5 rounded-lg transition duration-300">
+                    Ambil Tugas
+                </button>
+            </div>
+        `).join('');
+        feather.replace();
+    } catch (error) {
+        listEl.innerHTML = `<p class="text-red-500 col-span-full">${error.message}</p>`;
+    }
+}
+
+async function fetchMyTasks() {
+    const listEl = document.getElementById('my-task-list');
+    listEl.innerHTML = '<p class="text-slate-500">Memuat tugas saya...</p>';
+     try {
+        const response = await fetch('/api/freelance/mytasks', {
+             headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` }
+        });
+        if (!response.ok) throw new Error('Gagal memuat tugas.');
+        const tasks = await response.json();
+        if (tasks.length === 0) {
+            listEl.innerHTML = '<p class="text-slate-500 text-center">Anda belum mengambil tugas apapun.</p>';
+            return;
+        }
+        listEl.innerHTML = tasks.map(task => `
+             <div class="bg-white p-4 rounded-lg shadow-md">
+                <div class="flex justify-between items-start">
+                    <div>
+                        <h3 class="font-bold">${task.title}</h3>
+                        <p class="text-xs text-slate-500">Deadline: ${new Date(task.deadline).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+                    </div>
+                    <span class="font-bold text-green-600">Rp ${new Intl.NumberFormat('id-ID').format(task.fee)}</span>
+                </div>
+                <div class="mt-4 flex gap-2">
+                    <button onclick="openFreelanceTaskDetail('${task.id}')" class="flex-1 bg-slate-200 hover:bg-slate-300 font-semibold py-2 rounded-lg text-sm">Detail</button>
+                    <button onclick="openChatModal('${task.id}')" class="flex-1 bg-green-500 hover:bg-green-600 text-white font-semibold py-2 rounded-lg text-sm">Chat Pelanggan</button>
+                </div>
+            </div>
+        `).join('');
+    } catch (error) {
+        listEl.innerHTML = `<p class="text-red-500">${error.message}</p>`;
+    }
+}
+
+function claimTask(taskId) {
+    showConfirm('Apakah Anda yakin ingin mengambil tugas ini?', async () => {
+        try {
+            const response = await fetch(`/api/tasks/${taskId}/claim`, {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` }
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                if (result.code === 'ACCOUNT_NOT_VERIFIED') {
+                    showToast(result.message, 'error');
+                    // Arahkan ke tab profil
+                    showFreelanceTab('profile', document.querySelector('a[onclick*="profile"]'));
+                    return;
+                }
+                throw new Error(result.message || 'Gagal mengambil tugas.');
+            }
+            showToast('Tugas berhasil diambil!', 'success');
+            showFreelanceTab('my-tasks', document.querySelector('a[onclick*="my-tasks"]'));
+        } catch (error) {
+            showToast(error.message, 'error');
+        }
+    }, 'Ambil Tugas?', 'Ya, Ambil');
+}
+
+// --- REVISI: LOGIKA CHAT BARU ---
+
+// Fungsi untuk menambahkan chat bubble ke UI
+function appendChatMessage(chat, containerId) {
+    const contentEl = document.getElementById(containerId);
+if (!contentEl) return;
+
+    const isFreelancer = chat.from === 'freelancer';
+    const chatBubble = document.createElement('div');
+    chatBubble.className = `flex ${isFreelancer ?
+'justify-end' : 'justify-start'}`;
+    
+    // REVISI: Format waktu, tanggal, dan hari
+    const timestamp = new Date(chat.timestamp);
+    const timeString = timestamp.toLocaleTimeString('id-ID', {
+        weekday: 'long',  // Tampilkan Hari (Senin)
+        day: 'numeric',   // Tampilkan Tanggal (25)
+        month: 'short',   // Tampilkan Bulan (Okt)
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+chatBubble.innerHTML = `
+        <div class="max-w-[80%] p-3 rounded-lg ${isFreelancer ? 'bg-blue-500 text-white' : 'bg-slate-200'}">
+            <p class="whitespace-pre-wrap">${chat.text}</p>
+            <p class="text-xs mt-1 text-right ${isFreelancer ? 'text-blue-200' : 'text-slate-500'}">${timeString}</p>
+        </div>
+    `;
+contentEl.appendChild(chatBubble);
+    // Auto-scroll to bottom
+    contentEl.scrollTop = contentEl.scrollHeight;
+}
+
+// Fungsi untuk inisialisasi socket.io
+function initSocket() {
+    if (socket) return; // Sudah terinisialisasi
+    
+    socket = io();
+    
+    socket.on('connect', () => {
+        console.log('Socket.IO terhubung!');
+    });
+
+    // Mendengarkan pesan baru dari server
+    socket.on('new-chat', (data) => {
+        // Cek apakah modal chat untuk tugas ini sedang terbuka
+        // REVISI: Tampilkan pesan baru dari SIAPAPUN (termasuk dari HP manual kita)
+        if (data.taskId === currentChatTaskId) {
+            appendChatMessage(data.chat, 'chat-modal-content', false); // false = bukan initial load
+        }
+// Bisa tambahkan notifikasi toast di sini
+        // showToast(`Pesan baru untuk tugas ${data.taskId}`, 'info');
+    });
+socket.on('disconnect', () => {
+        console.log('Socket.IO terputus.');
+    });
+}
+
+// REVISI: Fungsi buka modal chat
+async function openChatModal(taskId) {
+    // Hanya set ID jika ini panggilan baru (bukan refresh)
+    if (taskId) {
+        currentChatTaskId = taskId;
+}
+    
+    const modal = document.getElementById('chatModal');
+    const contentEl = document.getElementById('chat-modal-content');
+const form = document.getElementById('chatSendForm');
+    
+    document.getElementById('chat-modal-title').textContent = `Chat Tugas #${currentChatTaskId}`;
+    form.dataset.taskId = currentChatTaskId;
+// Simpan taskId di form
+    contentEl.innerHTML = '<p class="text-slate-500 text-center">Memuat riwayat chat...</p>';
+    
+    // Reset file input dan preview
+    document.getElementById('chat-file-input').value = null;
+    document.getElementById('chat-file-preview').classList.add('hidden');
+    document.getElementById('chat-file-preview').textContent = '';
+
+    // Hanya tampilkan modal jika belum terlihat
+    if (modal.classList.contains('hidden')) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        feather.replace();
+// Muat semua ikon di modal
+    }
+
+    // REVISI: Reset pelacak tanggal setiap kali chat dibuka/di-refresh
+    currentChatLastDate = null;
+
+    try {
+        const response = await fetch(`/api/tasks/${currentChatTaskId}/chats`, {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` }
+        });
+const result = await response.json();
+if (!response.ok) throw new Error(result.message || 'Gagal memuat chat.');
+if (!result.chats || result.chats.length === 0) {
+    contentEl.innerHTML = `
+        <p class="text-slate-500 text-center">
+            Belum ada percakapan.<br>Mulailah percakapan!
+        </p>
+    `;
+    return;
+}
+
+
+        // Kosongkan dulu
+        contentEl.innerHTML = '';
+// Render semua chat
+        result.chats.forEach(chat => {
+            // true = ini adalah bagian dari initial load (jangan auto-scroll per pesan)
+            appendChatMessage(chat, 'chat-modal-content', true);
+        });
+
+        // REVISI: Ganti ikon lagi jika ada ikon dokumen
+        feather.replace();
+        
+        // REVISI: Scroll ke paling bawah setelah SEMUA chat dimuat
+        contentEl.scrollTop = contentEl.scrollHeight;
+
+} catch(error) {
+        contentEl.innerHTML = `<p class="text-red-500 text-center">${error.message}</p>`;
+}
+}
+
+// REVISI: Event listener untuk form kirim chat (sekarang handle media dan filter)
+document.getElementById('chatSendForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const taskId = e.currentTarget.dataset.taskId;
+    const input = document.getElementById('chat-message-input');
+    const fileInput = document.getElementById('chat-file-input');
+    const button = document.getElementById('chat-send-button');
+    const message = input.value.trim();
+    const file = fileInput.files[0];
+
+    // Cek jika tidak ada pesan atau file
+    if ((!message && !file) || !taskId) return;
+
+    // --- REVISI: Filter Anti Bocor Kontak ---
+    const phoneRegex = /(?:08|\+?62)\d{3,}/g;
+    const emailRegex = /\b[A-Za-z0-9._%+-]+@gmail\.com\b/g;
+    if (phoneRegex.test(message) || emailRegex.test(message)) {
+        showToast('Dilarang mengirimkan informasi kontak (Nomor HP atau Email Gmail).', 'error');
+        return;
+    }
+    // --- Akhir Filter ---
+
+    input.disabled = true;
+    button.disabled = true;
+    fileInput.disabled = true;
+
+    const formData = new FormData();
+    formData.append('taskId', taskId);
+    formData.append('message', message);
+    if (file) {
+        formData.append('media', file);
+    }
+
+    try {
+        // REVISI: Kirim ke endpoint media baru
+        const response = await fetch(`/api/freelance/tasks/${taskId}/send-media`, {
+            method: 'POST',
+       
+     headers: { 
+                // 'Content-Type' diatur otomatis oleh browser saat menggunakan FormData
+                'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` 
+            },
+            body: formData
+        });
+        
+        const result = await response.json();
+  
+      if (!response.ok) throw new Error(result.message || 'Gagal mengirim pesan.');
+// Pesan berhasil dikirim
+        // 1. Tambahkan bubble chat kita ke UI
+        // REVISI: false = bukan initial load (akan auto-scroll)
+        appendChatMessage(result.chat, 'chat-modal-content', false);
+// 2. Kosongkan input
+        input.value = '';
+        fileInput.value = null;
+        document.getElementById('chat-file-preview').classList.add('hidden');
+        document.getElementById('chat-file-preview').textContent = '';
+} catch (error) {
+        showToast(error.message, 'error');
+} finally {
+        input.disabled = false;
+        button.disabled = false;
+        fileInput.disabled = false;
+        input.focus();
+    }
+});
+// --- AKHIR LOGIKA CHAT ---
+
+// REVISI: Fungsi appendChatMessage (Perombakan Total UI)
+// isInitialLoad = true agar tidak auto-scroll per pesan saat memuat riwayat
+function appendChatMessage(chat, containerId, isInitialLoad = false) {
+    const contentEl = document.getElementById(containerId);
+    if (!contentEl) return;
+
+    // --- 1. Logika Pemisah Tanggal ---
+    const chatDate = new Date(chat.timestamp).toLocaleDateString('id-ID', {
+        weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+    });
+    
+    if (chatDate !== currentChatLastDate) {
+        const dateSeparator = document.createElement('div');
+        dateSeparator.className = 'text-center my-3';
+        dateSeparator.innerHTML = `<span class="bg-slate-200 text-slate-600 text-xs font-semibold px-3 py-1 rounded-full">${chatDate}</span>`;
+        contentEl.appendChild(dateSeparator);
+        currentChatLastDate = chatDate;
+    }
+
+    // --- 2. Logika Bubble Chat ---
+    const isFreelancer = chat.from === 'freelancer';
+    const chatBubble = document.createElement('div');
+    // Margin bottom ditambahkan agar ada jarak antar bubble
+    chatBubble.className = `flex ${isFreelancer ? 'justify-end' : 'justify-start'} mb-2`; 
+
+    // Format waktu (hanya jam dan menit)
+    const timeString = new Date(chat.timestamp).toLocaleTimeString('id-ID', {
+        hour: '2-digit', minute: '2-digit'
+    });
+
+    // --- 3. Logika Konten (Teks vs Media) ---
+    let bubbleContent = '';
+    const chatType = chat.type || 'text'; // Default ke text jika tipe tidak ada
+    const text = chat.text || chat.content || chat.caption || '';
+    
+    switch (chatType) {
+        case 'image':
+            bubbleContent = `
+                <img src="${chat.url}" alt="Gambar" class="rounded-t-lg max-w-xs max-h-64 object-cover" style="min-width: 200px;">
+                ${text ? `<p class="p-3 pt-2 whitespace-pre-wrap">${text}</p>` : '<div class="p-1"></div>'}
+            `;
+            break;
+        case 'document':
+            // Coba ekstrak nama file asli
+            let filename = 'Dokumen';
+            try {
+                filename = decodeURIComponent(chat.url.split('/').pop().split('-').slice(2).join('-'));
+                if (filename.length < 3) filename = 'Dokumen';
+            } catch (e) {}
+            
+            bubbleContent = `
+                <a href="${chat.url}" target="_blank" class="flex items-center gap-3 p-3">
+                    <i data-feather="file" class="w-6 h-6 flex-shrink-0"></i>
+                    <span class="truncate" style="max-width: 200px;">${filename}</span>
+                </a>
+            `;
+            break;
+        default: // 'text'
+            bubbleContent = `<p class="p-3 whitespace-pre-wrap">${text}</p>`;
+    }
+
+    // --- 4. Render HTML Bubble ---
+    // pb-5 memberi ruang di bawah untuk timestamp
+    chatBubble.innerHTML = `
+        <div class="max-w-[80%] rounded-lg ${isFreelancer ? 'bg-blue-600 text-white' : 'bg-white text-slate-800'} relative shadow-sm pb-5" style="overflow-wrap: break-word;">
+            ${bubbleContent}
+            <p class="text-xs absolute bottom-1 right-2 ${isFreelancer ? 'text-blue-200' : 'text-slate-400'}">${timeString}</p>
+        </div>
+    `;
+
+    contentEl.appendChild(chatBubble);
+
+    // Render ikon 'file' jika itu adalah dokumen
+    if (chatType === 'document') {
+        feather.replace();
+    }
+
+    // Auto-scroll hanya untuk pesan baru (bukan saat load awal)
+    if (!isInitialLoad) {
+        contentEl.scrollTop = contentEl.scrollHeight;
+    }
+}
+
+async function openAdminTaskDetail(taskId) {
+    const modal = document.getElementById('adminTaskDetailModal');
+    const form = document.getElementById('adminTaskEditForm');
+    const titleEl = document.getElementById('adminDetailTitle');
+    const fileEl = document.getElementById('edit-task-current-file');
+    
+    titleEl.textContent = 'Memuat detail...';
+    form.reset();
+    fileEl.innerHTML = '';
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+
+    try {
+        const response = await fetch(`/api/tasks/detail/${taskId}`, {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_admin_token')}` }
+        });
+        if (!response.ok) throw new Error('Gagal memuat detail tugas.');
+        const task = await response.json();
+
+        titleEl.textContent = `Edit Tugas: ${task.title}`;
+        document.getElementById('edit-task-id').value = task.id;
+        document.getElementById('edit-task-title').value = task.title;
+        document.getElementById('edit-task-fee').value = task.fee;
+        document.getElementById('edit-task-deadline').value = new Date(task.deadline).toISOString().slice(0, 16);
+        document.getElementById('edit-task-customer-phone').value = task.customerPhone;
+        document.getElementById('edit-task-details').value = task.details;
+        
+        if (task.attachmentUrl) {
+            fileEl.innerHTML = `<a href="${task.attachmentUrl}" target="_blank" class="hover:underline">${task.attachmentUrl.split('/').pop()}</a>`;
+        } else {
+            fileEl.innerHTML = '<p class="text-slate-500">Tidak ada lampiran.</p>';
+        }
+
+    } catch (error) {
+        showToast(error.message, 'error');
+        closeModal('adminTaskDetailModal');
+    }
+}
+
+document.getElementById('adminTaskEditForm').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const button = document.getElementById('adminUpdateTaskButton');
+    button.disabled = true; button.textContent = 'Menyimpan...';
+
+    const taskId = document.getElementById('edit-task-id').value;
+    const payload = {
+        title: document.getElementById('edit-task-title').value,
+        fee: document.getElementById('edit-task-fee').value,
+        deadline: document.getElementById('edit-task-deadline').value,
+        customerPhone: document.getElementById('edit-task-customer-phone').value,
+        details: document.getElementById('edit-task-details').value,
+    };
+
+    try {
+        const response = await fetch(`/api/tasks/${taskId}`, {
+            method: 'PUT',
+            headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${localStorage.getItem('joki_admin_token')}` 
+            },
+            body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || 'Gagal menyimpan perubahan.');
+
+        showToast('Tugas berhasil diperbarui!', 'success');
+        closeModal('adminTaskDetailModal');
+        await fetchAndRenderAdminTasks();
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        button.disabled = false; button.textContent = 'Simpan Perubahan';
+    }
+});
+
+async function openFreelanceTaskDetail(taskId) {
+    const modal = document.getElementById('freelanceTaskDetailModal');
+    const contentEl = document.getElementById('freelanceDetailContent');
+    const titleEl = document.getElementById('freelanceDetailTitle');
+    
+    titleEl.textContent = 'Detail Tugas';
+    contentEl.innerHTML = '<p class="text-slate-500">Memuat detail...</p>';
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+
+    try {
+        const response = await fetch(`/api/freelance/mytasks/${taskId}`, {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` }
+        });
+        if (!response.ok) throw new Error('Gagal memuat detail tugas atau tugas tidak ditemukan.');
+        const task = await response.json();
+
+        titleEl.textContent = task.title;
+        contentEl.innerHTML = `
+            <div class="space-y-3">
+                <p><strong>Biaya:</strong> <span class="font-bold text-green-600 text-lg">Rp ${new Intl.NumberFormat('id-ID').format(task.fee)}</span></p>
+                <p><strong>Deadline:</strong> ${new Date(task.deadline).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+                
+                <div class="border-t pt-3">
+                    <p class="font-semibold">Ketentuan Tugas:</p>
+                    <p class="text-slate-700 whitespace-pre-wrap">${task.details}</p>
+                </div>
+                
+                ${task.attachmentUrl ? `
+                <div class="border-t pt-3">
+                    <p class="font-semibold">Lampiran:</p>
+                    <a href="${task.attachmentUrl}" target="_blank" class="text-blue-600 hover:underline">Lihat/Unduh File Lampiran</a>
+                </div>
+                ` : ''}
+            </div>
+        `;
+    } catch (error) {
+        contentEl.innerHTML = `<p class="text-red-500">${error.message}</p>`;
+    }
+}
+
+// --- PROFILE TAB LOGIC ---
+async function fetchAndRenderProfile() {
+    const viewSection = document.getElementById('profile-view-section');
+    viewSection.innerHTML = '<p>Memuat profil...</p>';
+    try {
+        const response = await fetch('/api/freelance/profile', {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` }
+        });
+        if (!response.ok) throw new Error('Gagal memuat profil.');
+        const profile = await response.json();
+        
+        viewSection.innerHTML = `
+            <div class="flex items-center gap-6">
+                <img src="${profile.profilePicUrl || 'https://placehold.co/128x128/EBF8FF/1E40AF?text=PIC'}" alt="Foto Profil" class="w-32 h-32 rounded-full object-cover border-4 border-slate-200">
+                <div>
+                    <h2 class="text-2xl font-bold">${profile.name}</h2>
+                    <p class="text-slate-600">${profile.email}</p>
+                    <p class="text-slate-600">${profile.hp}</p>
+                    <div class="mt-2 space-y-1 text-sm">
+                        <p>Status Email: <span class="font-semibold ${profile.emailVerified ? 'text-green-600' : 'text-red-600'}">${profile.emailVerified ? 'Terverifikasi' : 'Belum Terverifikasi'}</span></p>
+                        <p>Status HP: <span class="font-semibold ${profile.hpVerified ? 'text-green-600' : 'text-red-600'}">${profile.hpVerified ? 'Terverifikasi' : 'Belum Terverifikasi'}</span></p>
+                    </div>
+                </div>
+            </div>
+            <div class="mt-6 border-t pt-4">
+                 <button onclick="toggleProfileEdit(true)" class="bg-blue-100 hover:bg-blue-200 text-blue-800 font-bold py-2 px-4 rounded-lg">Edit Profil</button>
+            </div>
+        `;
+    } catch(error) {
+        viewSection.innerHTML = `<p class="text-red-500">${error.message}</p>`;
+    }
+}
+
+function toggleProfileEdit(isEditing) {
+    const hpVerifySection = document.getElementById('hp-verification-section');
+    const emailVerifySection = document.getElementById('email-verification-section');
+
+    if (isEditing) {
+        fetch('/api/freelance/profile', {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` }
+        })
+        .then(res => res.json())
+        .then(profile => {
+            if (!profile) throw new Error('Gagal memuat profil untuk diedit.');
+            document.getElementById('edit-profile-name').value = profile.name;
+            document.getElementById('edit-profile-email').value = profile.email;
+            document.getElementById('edit-profile-hp').value = profile.hp || '';
+            document.getElementById('edit-profile-password').value = '';
+            hpVerifySection.classList.toggle('hidden', profile.hpVerified);
+            emailVerifySection.classList.toggle('hidden', profile.emailVerified);
+            document.getElementById('hp-verify-inputs').classList.add('hidden');
+            document.getElementById('email-verify-inputs').classList.add('hidden');
+        })
+        .catch(err => showToast(err.message, 'error'));
+    } else {
+        hpVerifySection.classList.add('hidden');
+        emailVerifySection.classList.add('hidden');
+    }
+    
+    document.getElementById('profile-view-section').classList.toggle('hidden', isEditing);
+    document.getElementById('profile-edit-section').classList.toggle('hidden', !isEditing);
+}
+
+async function sendVerification(type) {
+    const endpoint = type === 'hp' ? '/api/freelance/send-hp-otp' : '/api/freelance/send-email-otp';
+    const buttonId = type === 'hp' ? 'sendHpOtpBtn' : 'sendEmailOtpBtn';
+    const inputSectionId = type === 'hp' ? 'hp-verify-inputs' : 'email-verify-inputs';
+    const button = document.getElementById(buttonId);
+    button.disabled = true; button.textContent = 'Mengirim...';
+    try {
+        const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` }
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || 'Gagal mengirim kode.');
+        showToast(result.message, 'success');
+        document.getElementById(inputSectionId).classList.remove('hidden');
+        button.textContent = 'Kirim Ulang Kode';
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function submitVerification(type) {
+    const endpoint = type === 'hp' ? '/api/freelance/verify-hp' : '/api/freelance/verify-email';
+    const inputId = type === 'hp' ? 'hp-otp-code' : 'email-otp-code-profile';
+    const buttonId = type === 'hp' ? 'verifyHpBtn' : 'verifyEmailBtn';
+    const sectionId = type === 'hp' ? 'hp-verification-section' : 'email-verification-section';
+    const otp = document.getElementById(inputId).value;
+    if (!otp) {
+        showToast('Kode tidak boleh kosong.', 'error');
+        return;
+    }
+    const button = document.getElementById(buttonId);
+    button.disabled = true; button.textContent = 'Memverifikasi...';
+    try {
+        const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` 
+            },
+            body: JSON.stringify({ otp })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || 'Gagal verifikasi.');
+        showToast(result.message, 'success');
+        document.getElementById(sectionId).classList.add('hidden');
+        await fetchAndRenderProfile();
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        button.disabled = false; button.textContent = 'Verifikasi';
+    }
+}
+
+document.getElementById('profileEditForm').addEventListener('submit', async function(e){
+    e.preventDefault();
+    const button = document.getElementById('saveProfileButton');
+    button.disabled = true;
+    button.textContent = 'Menyimpan...';
+    const formData = new FormData();
+    formData.append('name', document.getElementById('edit-profile-name').value);
+    formData.append('hp', document.getElementById('edit-profile-hp').value);
+    const password = document.getElementById('edit-profile-password').value;
+    if (password) {
+        formData.append('password', password);
+    }
+    const picFile = document.getElementById('edit-profile-pic').files[0];
+    if (picFile) {
+        formData.append('profilePic', picFile);
+    }
+    try {
+        const response = await fetch('/api/freelance/profile', {
+            method: 'PUT',
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('joki_freelance_token')}` },
+            body: formData
+        });
+        const result = await response.json();
+        if(!response.ok) throw new Error(result.message || 'Gagal menyimpan profil.');
+        showToast('Profil berhasil diperbarui.', 'success');
+        localStorage.setItem('joki_freelance_user', JSON.stringify(result.user));
+        toggleProfileEdit(false);
+        fetchAndRenderProfile();
+    } catch (error) {
+        showToast(error.message, 'error');
+    } finally {
+        button.disabled = false;
+        button.textContent = 'Simpan Perubahan';
+    }
+});
+
+// --- INITIAL LOAD & EVENT LISTENERS ---
+document.addEventListener('DOMContentLoaded', () => {
+     handleRouting();
+     feather.replace();
+     document.querySelectorAll('a[href^="/"]').forEach(link => { link.addEventListener('click', handleLinkClick); });
+
+     // --- REVISI: Listener untuk Modal Chat ---
+    const chatRefreshBtn = document.getElementById('chat-refresh-button');
+    if (chatRefreshBtn) {
+        chatRefreshBtn.addEventListener('click', () => {
+            if (currentChatTaskId) {
+                openChatModal(null); // Panggil tanpa ID untuk refresh
+            }
+        });
+    }
+
+    const chatAttachBtn = document.getElementById('chat-attach-button');
+    const chatFileInput = document.getElementById('chat-file-input');
+    const chatFilePreview = document.getElementById('chat-file-preview');
+    
+    if (chatAttachBtn && chatFileInput) {
+        chatAttachBtn.addEventListener('click', () => {
+            chatFileInput.click();
+        });
+        chatFileInput.addEventListener('change', () => {
+            if (chatFileInput.files.length > 0) {
+                chatFilePreview.textContent = `File: ${chatFileInput.files[0].name}`;
+                chatFilePreview.classList.remove('hidden');
+            } else {
+                chatFilePreview.classList.add('hidden');
+            }
+        });
+    }
+});
+window.addEventListener('popstate', handleRouting);
+
+</script>
+</body>
+</html>
+

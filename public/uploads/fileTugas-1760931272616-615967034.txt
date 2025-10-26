@@ -1,0 +1,1138 @@
+// ========================================================================
+// ==   BOT JEMBATAN KOMUNITAS - VERSI REDIS PRODUCTION (REVISI 1.9)     ==
+// ========================================================================
+// REVISI 1.9 (Production Grade Reliability & Scalability):
+// - ATOMIC QUEUE:
+//   - Mengganti pola LINDEX + LPOP dengan LMOVE (BRPOPLPUSH) yang atomik.
+//   - Antrian dibagi menjadi `message_queue` (masuk), `processing_queue` (dikerjakan),
+//     dan `dead_letter_queue` (gagal permanen).
+// - DEAD-LETTER & RETRY POLICY:
+//   - Pekerjaan yang gagal akan dicoba ulang (default 3 kali).
+//   - Setelah gagal maksimal, pekerjaan masuk ke dead-letter queue & notifikasi
+//     dikirim ke Owner.
+//   - Owner dapat memutar ulang pekerjaan dari dead-letter via `!replaydead <jobId>`.
+// - STUCK JOB RECOVERY & WORKER ID:
+//   - Setiap bot yang berjalan memiliki ID unik (Worker ID).
+//   - Pekerjaan di `processing_queue` ditandai dengan worker ID & timestamp.
+//   - Saat startup & secara periodik, bot akan memulihkan pekerjaan yang "macet"
+//     dari worker lain yang mungkin mati.
+// - ROBUST RECONNECT & CIRCUIT BREAKER:
+//   - Implementasi exponential backoff dengan jitter untuk koneksi ulang Redis.
+//   - Jika koneksi gagal terus-menerus, bot masuk "degraded mode", menghentikan
+//     fitur non-kritis dan memberi tahu Owner.
+// - TOKEN BUCKET RATE LIMITER:
+//   - Mengganti delay acak dengan rate limiter berbasis token bucket yang lebih
+//     presisi untuk mengontrol laju pengiriman pesan.
+// - METRICS & LOGGING:
+//   - Menambahkan penghitung untuk pekerjaan yang diproses, gagal, dead-letter,
+//     dan koneksi ulang Redis.
+//   - Menyediakan endpoint HTTP `/metrics` sederhana untuk monitoring via Prometheus.
+// ========================================================================
+
+const {
+    default: makeWASocket,
+    useMultiFileAuthState,
+    DisconnectReason,
+    downloadMediaMessage
+} = require('@whiskeysockets/baileys');
+const pino = require('pino');
+const qrcode = require('qrcode-terminal');
+const fs = require('fs');
+const { exec } = require('child_process');
+const { createClient } = require('redis');
+const crypto = require('crypto');
+const http = require('http');
+
+// --- KONFIGURASI AWAL ---
+const OWNER_JID = '6281237576958@s.whatsapp.net'; // Ganti dengan JID Anda
+const WORKER_ID = crypto.randomUUID();
+const MANUAL_RESTART_FLAG = 'manual_restart.flag';
+
+// --- [v1.9] KONFIGURASI QUEUE, RETRY & RECOVERY ---
+const MAX_RETRY = 3;                            // Maksimum percobaan ulang sebelum masuk dead-letter
+const PROCESSING_TTL_MS = 5 * 60 * 1000;        // 5 menit, batas waktu pekerjaan dianggap macet
+const WATCHDOG_INTERVAL_MS = 60 * 1000;         // 1 menit, interval pengecekan pekerjaan macet
+
+// --- [v1.9] KONFIGURASI RATE LIMITER (TOKEN BUCKET) ---
+const TOKEN_BUCKET_RATE_PER_MINUTE = 4; // Pesan per menit
+const TOKEN_BUCKET_BURST = 2;               // Jumlah token ekstra untuk menangani lonjakan
+
+// --- [v1.9] KONFIGURASI KONEKSI & CIRCUIT BREAKER ---
+const REDIS_RECONNECT_MAX_ATTEMPTS = 15;
+const REDIS_RECONNECT_BASE_DELAY_MS = 1000;
+const REDIS_DEGRADED_MODE_THRESHOLD = 5; // Masuk mode degraded setelah 5x gagal reconnect
+
+// --- KONFIGURASI FITUR ---
+const TRIGGERS = {
+    '-ness': 'PESAN BASE UNNES',
+    '-anjem': 'INFO ANJEM UNNES',
+    '-jastip': 'INFO JASTIP UNNES',
+    '-preloved': 'INFO PRELOVED UNNES',
+    '-kos': 'INFO KOS UNNES'
+};
+const REPOST_KEYWORD = '-nder';
+const MAX_REPLIES = 100;
+const ACTIVE_THREAD_DURATION_SECONDS = 48 * 60 * 60; // 48 jam
+const GROUP_METADATA_TTL_SECONDS = 6 * 60 * 60; // 6 jam
+const CODE_LIFETIME_MS = 5 * 60 * 1000; // 5 menit
+const SCHEDULE_CHECK_INTERVAL_MS = 60 * 1000; // 1 menit
+
+// --- KONFIGURASI MONITORING ---
+const MONITOR_INTERVAL_MS = 10 * 60 * 1000; // 10 menit
+const DISK_THRESHOLD_PERCENT = 90;
+const RAM_THRESHOLD_PERCENT = 90;
+
+// ========================================================================
+// == KONEKSI & KONFIGURASI REDIS                                      ==
+// ========================================================================
+let isRedisDegraded = false;
+let redisReconnectAttempts = 0;
+
+const redisClient = createClient({
+    // Ganti dengan URL Redis Anda jika menggunakan remote/docker
+    url: 'redis://:Ryan23022005@@127.0.0.1:6379',
+    socket: {
+        reconnectStrategy: (times) => {
+            redisReconnectAttempts = times;
+            if (times >= REDIS_RECONNECT_MAX_ATTEMPTS) {
+                return new Error('Gagal total terhubung ke Redis. Bot berhenti mencoba.');
+            }
+            // [v1.9] Exponential backoff with jitter
+            const delay = Math.pow(2, times) * REDIS_RECONNECT_BASE_DELAY_MS;
+            const jitter = delay * 0.1 * Math.random();
+            const finalDelay = Math.min(delay + jitter, 30000); // Max delay 30 detik
+
+            console.log(`[REDIS] Koneksi terputus. Mencoba lagi dalam ${(finalDelay / 1000).toFixed(2)} detik... (Percobaan ke-${times + 1})`);
+            
+            // [v1.9] Circuit Breaker Logic
+            if (!isRedisDegraded && times >= REDIS_DEGRADED_MODE_THRESHOLD) {
+                isRedisDegraded = true;
+                console.warn('[REDIS] Memasuki DEGRADED MODE karena gagal terhubung berulang kali.');
+                if (globalSock) {
+                    globalSock.sendMessage(OWNER_JID, { text: `🚨 *PERINGATAN: MODE PENURUNAN KINERJA AKTIF* 🚨\n\nBot tidak dapat terhubung ke Redis setelah beberapa kali percobaan. Fitur non-kritis seperti pesan terjadwal akan dijeda hingga koneksi pulih.` });
+                }
+            }
+            return finalDelay;
+        }
+    }
+});
+
+redisClient.on('error', err => console.error('[REDIS] Client Error:', err.message));
+redisClient.on('reconnecting', () => {
+    console.log('[REDIS] Mencoba menyambungkan kembali...');
+    incrementMetric('redis_reconnects');
+});
+redisClient.on('ready', () => {
+    console.log('[REDIS] Client terhubung dan siap digunakan.');
+    redisReconnectAttempts = 0; // Reset counter on successful connect
+    if (isRedisDegraded) {
+        isRedisDegraded = false;
+        console.log('[REDIS] Koneksi pulih. Keluar dari DEGRADED MODE.');
+        if (globalSock) {
+            globalSock.sendMessage(OWNER_JID, { text: `✅ *INFO: KONEKSI REDIS PULIH* ✅\n\nBot telah berhasil terhubung kembali ke Redis. Semua fitur kembali normal.` });
+        }
+    }
+});
+
+const REDIS_KEYS = {
+    messageQueue: 'bot:message_queue',
+    processingQueue: `bot:processing_queue`,
+    deadLetterQueue: 'bot:dead_letter_queue',
+    metrics: 'bot:metrics',
+    botVersion: 'bot:version',
+    confessionCounter: 'bot:confession_counter',
+    targetGroups: 'bot:target_groups',
+    targetChannels: 'bot:target_channels',
+    blacklist: 'bot:blacklist',
+    scheduledMessages: 'bot:scheduled_messages',
+    userActivity: 'bot:user_activity',
+    promotionBlocklist: 'bot:promotion_blocklist',
+    botMessageMap: 'bot:maps:bot_message_map',
+    userState: 'bot:user_state',
+    threadPrefix: 'thread:',
+    groupMetadataPrefix: 'group:metadata:',
+    channelLink: 'bot:config:channel_link',
+    lastChannelPostId: 'bot:config:last_channel_post_id',
+};
+
+let globalSock = null;
+const processedMessages = new Set(); // Tetap di memori untuk deduplikasi cepat
+let isDiskAlertSent = false;
+let isRamAlertSent = false;
+let TARGET_GROUP_IDS = [];
+let TARGET_CHANNEL_IDS = [];
+let botVersion;
+let CHANNEL_LINK_BASE = 'https://whatsapp.com/channel/0029VaXocA0GJP8Fh21tPF3b/';
+let secretCode = null;
+let codeExpiry = null;
+
+
+// ========================================================================
+// == PENANGANAN ERROR GLOBAL & SHUTDOWN                           ==
+// ========================================================================
+process.on('unhandledRejection', async (reason, promise) => {
+    console.error('[FATAL] Unhandled Rejection at:', promise, 'reason:', reason);
+    if (globalSock) {
+        await globalSock.sendMessage(OWNER_JID, { text: `🚨 *BOT CRASH DETECTED (Unhandled Rejection)* 🚨\n\n*Reason:* ${reason}\n\nBot akan mencoba restart via PM2. Mohon periksa log untuk detail.` });
+    }
+    process.exit(1);
+});
+process.on('uncaughtException', async (error) => {
+    console.error('[FATAL] Uncaught Exception thrown:', error);
+    if (globalSock) {
+        await globalSock.sendMessage(OWNER_JID, { text: `🚨 *BOT CRASH DETECTED (Uncaught Exception)* 🚨\n\n*Error:* ${error.message}\n\nBot akan mencoba restart via PM2. Mohon periksa log untuk detail.` });
+    }
+    process.exit(1);
+});
+
+// ========================================================================
+// == [v1.9] TOKEN BUCKET RATE LIMITER                                 ==
+// ========================================================================
+class TokenBucket {
+    constructor(ratePerMinute, burst) {
+        this.capacity = burst;
+        this.tokens = burst;
+        this.refillRate = ratePerMinute / 60.0; // tokens per second
+        this.lastRefillTimestamp = Date.now();
+    }
+
+    _refill() {
+        const now = Date.now();
+        const elapsedSeconds = (now - this.lastRefillTimestamp) / 1000;
+        const tokensToAdd = elapsedSeconds * this.refillRate;
+        this.tokens = Math.min(this.capacity, this.tokens + tokensToAdd);
+        this.lastRefillTimestamp = now;
+    }
+
+    async wait() {
+        this._refill();
+        if (this.tokens >= 1) {
+            this.tokens -= 1;
+            return;
+        }
+        // Jika tidak ada token, hitung berapa lama harus menunggu
+        const timeToWait = (1 - this.tokens) / this.refillRate;
+        console.log(`[RATE_LIMIT] Token habis. Menunggu ${timeToWait.toFixed(2)} detik...`);
+        return new Promise(resolve => setTimeout(resolve, timeToWait * 1000));
+    }
+}
+const rateLimiter = new TokenBucket(TOKEN_BUCKET_RATE_PER_MINUTE, TOKEN_BUCKET_BURST);
+
+// ========================================================================
+// == [v1.9] METRICS & HELPER FUNCTIONS                                ==
+// ========================================================================
+async function incrementMetric(metricName) {
+    try {
+        if (redisClient.isOpen) {
+            await redisClient.hIncrBy(REDIS_KEYS.metrics, metricName, 1);
+        }
+    } catch (e) {
+        console.error(`[METRICS] Gagal menaikkan metrik ${metricName}:`, e.message);
+    }
+}
+
+function serializeThread(threadObject) {
+    const serializable = JSON.parse(JSON.stringify(threadObject));
+    const convertMedia = (obj) => {
+        if (obj.media && obj.media.type === 'Buffer') {
+            obj.media = Buffer.from(obj.media.data).toString('base64');
+        }
+        if (obj.originalMessage) convertMedia(obj.originalMessage);
+        if (obj.replies) obj.replies.forEach(convertMedia);
+        if (obj.sub_replies) obj.sub_replies.forEach(convertMedia);
+    };
+    convertMedia(serializable);
+    return serializable;
+}
+function deserializeThread(threadObject) {
+    if (!threadObject) return null;
+    const convertMedia = (obj) => {
+        if (obj.media && typeof obj.media === 'string') {
+            obj.media = Buffer.from(obj.media, 'base64');
+        }
+        if (obj.originalMessage) convertMedia(obj.originalMessage);
+        if (obj.replies) obj.replies.forEach(convertMedia);
+        if (obj.sub_replies) obj.sub_replies.forEach(convertMedia);
+    };
+    convertMedia(threadObject);
+    return threadObject;
+}
+
+function findReplyByPath(replies, path) {
+    let currentLevel = replies;
+    let target = null;
+    for (const part of path) {
+        const index = parseInt(part, 10) - 1;
+        if (currentLevel && currentLevel[index]) {
+            target = currentLevel[index];
+            currentLevel = target.sub_replies;
+        } else {
+            return null;
+        }
+    }
+    return target;
+}
+function wrapText(text, maxWidth, maxWords) {
+    if (!text) return [''];
+    const words = text.split(' ');
+    const lines = [];
+    let currentLine = '';
+    let wordCount = 0;
+    for (const word of words) {
+        if (currentLine.length === 0) {
+            currentLine = word;
+            wordCount = 1;
+            continue;
+        }
+        if ((currentLine + ' ' + word).length > maxWidth || (wordCount + 1) > maxWords) {
+            lines.push(currentLine);
+            currentLine = word;
+            wordCount = 1;
+        } else {
+            currentLine += ' ' + word;
+            wordCount++;
+        }
+    }
+    if (currentLine.length > 0) {
+        lines.push(currentLine);
+    }
+    return lines;
+}
+function formatRepliesRecursive(replies, parentPath = '', depth = 0) {
+    let parts = [];
+    const indentUnit = '     ';
+    const arrow = '↳ ';
+    let maxWidth, maxWords;
+    switch (depth) {
+        case 0: maxWidth = 25; maxWords = 6; break;
+        case 1: maxWidth = 20; maxWords = 3; break;
+        case 2: maxWidth = 15; maxWords = 3; break;
+        case 3: maxWidth = 10; maxWords = 1; break;
+        default: maxWidth = 7; maxWords = 1; break;
+    }
+    replies.forEach((reply, index) => {
+        let currentBlock = [];
+        const currentId = parentPath ? `${parentPath}.${index + 1}` : `${index + 1}`;
+        const prefix = indentUnit.repeat(depth);
+        const idPart = depth > 0 ? `${arrow}*${currentId}.* ` : `*${currentId}.* `;
+        const header = prefix + idPart;
+        const idPartVisualLength = idPart.replace(/\*/g, '').length;
+        const subsequentIndent = prefix + ' '.repeat(idPartVisualLength);
+        const contentLines = wrapText(reply.content, maxWidth, maxWords);
+        let firstLineContent = header + (contentLines[0] || '');
+        if (reply.media) {
+            const mediaTag = ` [${reply.type}]`;
+            if (!firstLineContent.includes(mediaTag)) {
+                firstLineContent += mediaTag;
+            }
+        }
+        currentBlock.push(firstLineContent);
+        for (let i = 1; i < contentLines.length; i++) {
+            currentBlock.push(subsequentIndent + contentLines[i]);
+        }
+        if (reply.sub_replies && reply.sub_replies.length > 0) {
+            const subLines = formatRepliesRecursive(reply.sub_replies, currentId, depth + 1);
+            currentBlock.push(subLines);
+        }
+        parts.push(currentBlock.join('\n'));
+    });
+    const joiner = (depth === 0) ? '\n\n' : '\n';
+    return parts.join(joiner);
+}
+
+async function getThread(confessionId) {
+    try {
+        const key = `${REDIS_KEYS.threadPrefix}${confessionId}`;
+        const threadJson = await redisClient.get(key);
+        if (threadJson) {
+            await redisClient.expire(key, ACTIVE_THREAD_DURATION_SECONDS);
+            const threadData = JSON.parse(threadJson);
+            return deserializeThread(threadData);
+        }
+        return null;
+    } catch (e) {
+        console.error(`[REDIS] Gagal mengambil thread ${confessionId}:`, e);
+        return null;
+    }
+}
+async function saveThread(confessionId, threadData) {
+    try {
+        const key = `${REDIS_KEYS.threadPrefix}${confessionId}`;
+        const serializedData = serializeThread(threadData);
+        const threadJson = JSON.stringify(serializedData);
+        await redisClient.set(key, threadJson, {
+            EX: ACTIVE_THREAD_DURATION_SECONDS
+        });
+    } catch (e) {
+        console.error(`[REDIS] Gagal menyimpan thread ${confessionId}:`, e);
+    }
+}
+async function deleteThread(confessionId) {
+    try {
+        const key = `${REDIS_KEYS.threadPrefix}${confessionId}`;
+        await redisClient.del(key);
+        console.log(`[REDIS] Thread ${confessionId} telah dihapus.`);
+    } catch (e) {
+        console.error(`[REDIS] Gagal menghapus thread ${confessionId}:`, e);
+    }
+}
+async function downloadMediaWithRetry(message, type) {
+    let delay = 3000;
+    for (let i = 0; i < 5; i++) {
+        try {
+            const buffer = await downloadMediaMessage(message, 'buffer', {}, { logger: pino({ level: 'silent' }) });
+            if (i > 0) console.log(`[INFO] Berhasil mengunduh media pada percobaan ke-${i + 1}.`);
+            return buffer;
+        } catch (e) {
+            if (e.message.includes('Cannot derive from empty media key') && i < 4) {
+                console.warn(`[WARN] mediaKey kosong (Percobaan ${i + 1}/5). Menunggu ${delay / 1000} detik...`);
+                await new Promise(resolve => setTimeout(resolve, delay));
+                delay *= 1.5;
+            } else {
+                console.error(`[ERROR] Gagal total mengunduh media (${type}) setelah ${i + 1} percobaan:`, e.message);
+                return null;
+            }
+        }
+    }
+    return null;
+}
+async function sendMessageWithRetry(sock, jid, message, options = {}, retries = 5) {
+    for (let i = 0; i < retries; i++) {
+        try {
+            return await sock.sendMessage(jid, message, options);
+        } catch (e) {
+            console.error(`Gagal mengirim pesan ke ${jid} (Percobaan ${i + 1}/${retries}):`, e.message);
+            if (i < retries - 1) {
+                await new Promise(resolve => setTimeout(resolve, 5000));
+            } else {
+                throw e;
+            }
+        }
+    }
+}
+
+
+// ========================================================================
+// == [v1.9] FUNGSI PEMULIHAN PEKERJAAN MACET (STUCK JOB RECOVERY)     ==
+// ========================================================================
+async function recoverStuckJobs() {
+    console.log('[RECOVERY] Memindai pekerjaan yang macet...');
+    let recoveredCount = 0;
+    try {
+        const processingJobs = await redisClient.lRange(REDIS_KEYS.processingQueue, 0, -1);
+
+        for (const jobJson of processingJobs) {
+            const job = JSON.parse(jobJson);
+            const isStuck = (Date.now() - (job.processing_at || 0)) > PROCESSING_TTL_MS;
+
+            if (isStuck) {
+                console.warn(`[RECOVERY] Ditemukan pekerjaan macet: ${job.jobId} (diproses oleh ${job.processing_by || 'unknown'}). Memulihkan...`);
+                
+                await redisClient.lRem(REDIS_KEYS.processingQueue, 1, jobJson); // Hapus dari antrian pemrosesan
+
+                job.attempts = (job.attempts || 0) + 1; // Anggap sebagai satu kegagalan
+                
+                if (job.attempts > MAX_RETRY) {
+                    console.error(`[RECOVERY] Pekerjaan ${job.jobId} telah gagal maksimal. Memindahkan ke dead-letter.`);
+                    job.last_error = "Stuck job recovery";
+                    await redisClient.lPush(REDIS_KEYS.deadLetterQueue, JSON.stringify(job));
+                    incrementMetric('dead_letter_count');
+                } else {
+                    // Kembalikan ke antrian utama untuk dicoba lagi
+                    await redisClient.lPush(REDIS_KEYS.messageQueue, JSON.stringify(job));
+                }
+                recoveredCount++;
+            }
+        }
+        if (recoveredCount > 0) {
+            console.log(`[RECOVERY] Berhasil memulihkan ${recoveredCount} pekerjaan yang macet.`);
+        }
+    } catch (e) {
+        console.error('[RECOVERY] Gagal saat memulihkan pekerjaan macet:', e.message);
+    }
+}
+
+// ========================================================================
+// == [v1.9] PROSES ANTRIAN UTAMA (QUEUE WORKER)                       ==
+// ========================================================================
+async function startQueueWorker(sock) {
+    console.log(`[WORKER] Worker ${WORKER_ID} memulai proses antrian...`);
+    while (true) {
+        let jobJson = null;
+        try {
+            if (isRedisDegraded) {
+                await new Promise(resolve => setTimeout(resolve, 5000)); // Jeda saat mode degraded
+                continue;
+            }
+
+            // [v1.9] Pola atomik: ambil dari message_queue, pindahkan ke processing_queue, dan kembalikan elemennya
+            jobJson = await redisClient.lMove(
+                REDIS_KEYS.messageQueue,
+                REDIS_KEYS.processingQueue,
+                'LEFT',
+                'RIGHT'
+            );
+
+            if (!jobJson) {
+                // Jika antrian kosong, tunggu sebentar sebelum memeriksa lagi
+                await new Promise(resolve => setTimeout(resolve, 2000));
+                continue;
+            }
+
+            let job = JSON.parse(jobJson);
+            const queueLength = await redisClient.lLen(REDIS_KEYS.messageQueue);
+            console.log(`[QUEUE] Mengambil pekerjaan ${job.jobId}. Sisa di antrian: ${queueLength}.`);
+
+            // [v1.9] Tandai pekerjaan dengan worker ID dan timestamp
+            job.processing_by = WORKER_ID;
+            job.processing_at = Date.now();
+            
+            await redisClient.lRem(REDIS_KEYS.processingQueue, 1, jobJson);
+            const updatedJobJson = JSON.stringify(job);
+            await redisClient.rPush(REDIS_KEYS.processingQueue, updatedJobJson);
+
+            // [v1.9] Menunggu token dari rate limiter
+            await rateLimiter.wait();
+
+            // --- EKSEKUSI PEKERJAAN ---
+            await sendOrUpdateThreadInGroup(sock, job.confessionId, job.targetGroupId);
+            // --- PEKERJAAN SUKSES ---
+
+            await redisClient.lRem(REDIS_KEYS.processingQueue, 1, updatedJobJson); // Hapus setelah sukses
+            console.log(`[QUEUE] Pekerjaan ${job.jobId} berhasil diproses.`);
+            incrementMetric('processed_count');
+
+        } catch (error) {
+            // --- PEKERJAAN GAGAL ---
+            if (!jobJson) continue; // Error terjadi sebelum pekerjaan diambil
+
+            console.error(`[QUEUE] Gagal memproses pekerjaan:`, error.message);
+            incrementMetric('failed_count');
+
+            const processingJobs = await redisClient.lRange(REDIS_KEYS.processingQueue, 0, -1);
+            let failedJobJson = null;
+            let failedJob = null;
+            for (const pJobJson of processingJobs) {
+                const pJob = JSON.parse(pJobJson);
+                if (pJob.jobId === JSON.parse(jobJson).jobId) {
+                    failedJobJson = pJobJson;
+                    failedJob = pJob;
+                    break;
+                }
+            }
+            
+            if (failedJobJson && failedJob) {
+                await redisClient.lRem(REDIS_KEYS.processingQueue, 1, failedJobJson);
+
+                failedJob.attempts = (failedJob.attempts || 0) + 1;
+                failedJob.last_error = error.message;
+
+                if (failedJob.attempts > MAX_RETRY) {
+                    console.error(`[QUEUE] Pekerjaan ${failedJob.jobId} gagal maksimal. Memindahkan ke dead-letter.`);
+                    await redisClient.lPush(REDIS_KEYS.deadLetterQueue, JSON.stringify(failedJob));
+                    incrementMetric('dead_letter_count');
+                    
+                    const notifText = `🚨 *PEKERJAAN GAGAL PERMANEN* 🚨\n\nPekerjaan dengan ID \`${failedJob.jobId}\` telah gagal setelah ${MAX_RETRY} kali percobaan dan dipindahkan ke antrian dead-letter.\n\n*Error Terakhir:*\n${failedJob.last_error}\n\n*Detail Pekerjaan:*\n\`\`\`${JSON.stringify(failedJob, null, 2)}\`\`\``;
+                    await sock.sendMessage(OWNER_JID, { text: notifText });
+                } else {
+                    console.log(`[QUEUE] Mengembalikan pekerjaan ${failedJob.jobId} ke antrian utama. Percobaan ke-${failedJob.attempts}.`);
+                    await redisClient.lPush(REDIS_KEYS.messageQueue, JSON.stringify(failedJob));
+                }
+            } else {
+                 console.error(`[QUEUE] KRITIS: Tidak dapat menemukan pekerjaan yang gagal (${JSON.parse(jobJson).jobId}) di antrian pemrosesan untuk di-retry/dead-letter.`);
+            }
+        }
+    }
+}
+
+
+async function syncTargetIdsFromRedis() {
+    try {
+        const [groups, channels] = await Promise.all([
+            redisClient.sMembers(REDIS_KEYS.targetGroups),
+            redisClient.sMembers(REDIS_KEYS.targetChannels)
+        ]);
+        TARGET_GROUP_IDS = groups;
+        TARGET_CHANNEL_IDS = channels;
+        console.log(`[SYNC] Sinkronisasi ID Target berhasil: ${groups.length} grup, ${channels.length} channel.`);
+    } catch (e) {
+        console.error('[SYNC] Gagal melakukan sinkronisasi ID Target dari Redis:', e);
+    }
+}
+
+
+async function loadInitialStateFromRedis() {
+    console.log('[STATE] Memuat state awal dari Redis...');
+    try {
+        const version = await redisClient.get(REDIS_KEYS.botVersion);
+        botVersion = version ? (parseFloat(version)).toFixed(1) : '1.9';
+        if (botVersion !== '1.9') {
+             await redisClient.set(REDIS_KEYS.botVersion, '1.9');
+             botVersion = '1.9';
+        }
+
+        const channelLink = await redisClient.get(REDIS_KEYS.channelLink);
+        CHANNEL_LINK_BASE = channelLink || CHANNEL_LINK_BASE;
+        await redisClient.setNX(REDIS_KEYS.channelLink, CHANNEL_LINK_BASE);
+        await redisClient.setNX(REDIS_KEYS.lastChannelPostId, '3528');
+        await redisClient.setNX(REDIS_KEYS.confessionCounter, '1');
+        
+        const groupCount = await redisClient.sCard(REDIS_KEYS.targetGroups);
+        if (groupCount === 0) {
+            const defaultGroups = ['120363418167095898@g.us', '120363420748881938@g.us', '120363402105248823@g.us', '120363403891308703@g.us', '120363402666004392@g.us'];
+            await redisClient.sAdd(REDIS_KEYS.targetGroups, defaultGroups);
+            console.log('[STATE] Mengisi daftar grup target default ke Redis.');
+        }
+
+        await syncTargetIdsFromRedis();
+        console.log(`[STATE] Berhasil memuat state. Bot Jembatan Komunitas v${botVersion} (Redis Production) siap dijalankan.`);
+    } catch (e) {
+        console.error('[FATAL] Gagal memuat state awal dari Redis. Bot mungkin tidak berfungsi dengan benar.', e);
+        throw new Error(`Gagal memuat state Redis: ${e.message}`);
+    }
+}
+
+function monitorResources(sock) {
+    exec('df -h /', (err, stdout, stderr) => {
+        if (err) {
+            console.error('[MONITOR] Gagal mengecek penggunaan disk:', stderr);
+            return;
+        }
+        const lines = stdout.trim().split('\n');
+        const mainPartition = lines[lines.length - 1].split(/\s+/);
+        const diskUsagePercent = parseInt(mainPartition[4].replace('%', ''));
+
+        if (diskUsagePercent > DISK_THRESHOLD_PERCENT && !isDiskAlertSent) {
+            const message = `⚠️ *PERINGATAN: PENYIMPANAN DISK KRITIS* ⚠️\n\nPenggunaan disk server telah mencapai *${diskUsagePercent}%*.`;
+            sock.sendMessage(OWNER_JID, { text: message });
+            isDiskAlertSent = true;
+        } else if (diskUsagePercent <= DISK_THRESHOLD_PERCENT && isDiskAlertSent) {
+           const message = `✅ *INFO: PENYIMPANAN DISK KEMBALI NORMAL* ✅\n\nPenggunaan disk server sekarang *${diskUsagePercent}%*.`;
+           sock.sendMessage(OWNER_JID, { text: message });
+           isDiskAlertSent = false;
+        }
+    });
+
+    exec('free -m', (err, stdout, stderr) => {
+        if (err) {
+            console.error('[MONITOR] Gagal mengecek penggunaan RAM:', stderr);
+            return;
+        }
+        const lines = stdout.trim().split('\n');
+        const memInfo = lines[1].split(/\s+/);
+        const totalRam = parseInt(memInfo[1]);
+        const usedRam = parseInt(memInfo[2]);
+        const ramUsagePercent = Math.round((usedRam / totalRam) * 100);
+
+        if (ramUsagePercent > RAM_THRESHOLD_PERCENT && !isRamAlertSent) {
+            const message = `🔥 *PERINGATAN: PENGGUNAAN RAM KRITIS* 🔥\n\nPenggunaan RAM server telah mencapai *${ramUsagePercent}%*.`;
+            sock.sendMessage(OWNER_JID, { text: message });
+            isRamAlertSent = true;
+        } else if (ramUsagePercent <= RAM_THRESHOLD_PERCENT && isRamAlertSent) {
+            const message = `✅ *INFO: PENGGUNAAN RAM KEMBALI NORMAL* ✅\n\nPenggunaan RAM server sekarang *${ramUsagePercent}%*.`;
+            sock.sendMessage(OWNER_JID, { text: message });
+            isRamAlertSent = false;
+        }
+    });
+}
+
+async function checkScheduledMessages(sock) {
+    if (isRedisDegraded) {
+        console.warn('[SCHEDULE] Pengecekan pesan terjadwal dilewati karena mode degraded.');
+        return;
+    }
+    const now = Date.now();
+    try {
+        const dueMessagesJson = await redisClient.zRangeByScore(REDIS_KEYS.scheduledMessages, 0, now);
+        if (dueMessagesJson.length > 0) {
+            console.log(`[SCHEDULE] Ditemukan ${dueMessagesJson.length} pesan terjadwal yang harus dikirim.`);
+            for (const msgJson of dueMessagesJson) {
+                const msg = JSON.parse(msgJson);
+                console.log(`[SCHEDULE] Memproses pesan terjadwal ID: ${msg.id}`);
+                const newConfessionCounter = await redisClient.incr(REDIS_KEYS.confessionCounter);
+                const confessionId = `[UNNES-${newConfessionCounter}]`;
+                
+                let matchedTrigger = Object.keys(TRIGGERS).find(key => msg.content.toLowerCase().includes(key)) || '-ness';
+
+                const newThread = {
+                    createdAt: Date.now(),
+                    threadType: TRIGGERS[matchedTrigger],
+                    originalMessage: {
+                        content: msg.content,
+                        media: msg.mediaBuffer ? Buffer.from(msg.mediaBuffer, 'base64') : null,
+                        type: msg.mediaType,
+                        isFromChannel: false,
+                        channelLink: null
+                    },
+                    replies: [],
+                    sentMessageKeys: {}
+                };
+                await saveThread(confessionId, newThread);
+
+                const jobs = TARGET_GROUP_IDS.map(groupId => JSON.stringify({
+                    jobId: crypto.randomUUID(),
+                    confessionId: confessionId,
+                    targetGroupId: groupId,
+                    type: 'broadcast',
+                    attempts: 0,
+                    createdAt: Date.now(),
+                }));
+                if (jobs.length > 0) {
+                    await redisClient.lPush(REDIS_KEYS.messageQueue, jobs);
+                }
+            }
+            const removedCount = await redisClient.zRemRangeByScore(REDIS_KEYS.scheduledMessages, 0, now);
+            console.log(`[SCHEDULE] ${removedCount} pesan terjadwal telah diproses dan dihapus.`);
+        }
+    } catch (e) {
+        console.error('[SCHEDULE] Gagal memeriksa pesan terjadwal:', e);
+    }
+}
+
+
+async function connectToWhatsApp() {
+    await redisClient.connect();
+    await loadInitialStateFromRedis();
+
+    const { state, saveCreds } = await useMultiFileAuthState('auth_info_menfess');
+    const sock = makeWASocket({ logger: pino({ level: 'silent' }), auth: state });
+    globalSock = sock;
+
+    sock.ev.on('connection.update', async (update) => {
+        const { connection, lastDisconnect, qr } = update;
+        if(qr) {
+            console.log('QR Code diterima, silakan scan:');
+            qrcode.generate(qr, { small: true });
+        }
+        if (connection === 'close') {
+            const shouldReconnect = (lastDisconnect.error)?.output?.statusCode !== DisconnectReason.loggedOut;
+            console.log(`Koneksi ditutup karena: ${lastDisconnect.error?.message}, reconnect: ${shouldReconnect}`);
+            if (shouldReconnect) {
+                connectToWhatsApp();
+            } else {
+                console.log('Koneksi terputus permanen (logged out). Menutup koneksi Redis.');
+                await redisClient.quit();
+            }
+        } else if (connection === 'open') {
+            console.log('Koneksi WhatsApp berhasil! Bot aktif.');
+            // [v1.9] Jalankan recovery saat startup, lalu mulai worker
+            await recoverStuckJobs();
+            startQueueWorker(sock);
+            
+            // [v1.9] Ganti watchdog lama dengan recovery periodik
+            setInterval(recoverStuckJobs, WATCHDOG_INTERVAL_MS);
+            
+            // Jadwalkan task lainnya
+            setInterval(() => checkScheduledMessages(sock), SCHEDULE_CHECK_INTERVAL_MS);
+            setInterval(() => monitorResources(sock), MONITOR_INTERVAL_MS);
+
+            if (fs.existsSync(MANUAL_RESTART_FLAG)) {
+                fs.unlinkSync(MANUAL_RESTART_FLAG);
+                const currentVersion = parseFloat(await redisClient.get(REDIS_KEYS.botVersion) || '1.8');
+                botVersion = (currentVersion + 0.1).toFixed(1);
+                await redisClient.set(REDIS_KEYS.botVersion, botVersion);
+                setTimeout(async () => {
+                    const updateMessage = `Bot telah berhasil di-restart untuk UPDATE dan kembali online!\n*Versi saat ini: ${botVersion}*\n\nBot siap menerima menfess kembali.`;
+                    for (const groupId of TARGET_GROUP_IDS) {
+                        try {
+                            await sock.sendMessage(groupId, { text: '--------------------------------------------' });
+                            await sock.sendMessage(groupId, { text: updateMessage });
+                        } catch (e) {
+                            console.error(`Gagal mengirim broadcast update ke ${groupId}:`, e.message);
+                        }
+                    }
+                }, 5000);
+            }
+        }
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('group-participants.update', async (event) => {
+        const { id, participants, action } = event;
+        if (action === 'add') {
+            for (const participant of participants) {
+                const isBlacklisted = await redisClient.sIsMember(REDIS_KEYS.blacklist, participant);
+                if (isBlacklisted) {
+                    try {
+                        await sock.groupParticipantsUpdate(id, [participant], 'remove');
+                        await sock.sendMessage(OWNER_JID, { text: `✅ *Autokick Berhasil:*\nNomor: ${participant}\nGrup: ${id}` });
+                    } catch (e) {
+                        await sock.sendMessage(OWNER_JID, { text: `❌ *Autokick Gagal:*\nNomor: ${participant}\nGrup: ${id}\nError: ${e.message}` });
+                    }
+                }
+            }
+        }
+    });
+
+
+    sock.ev.on('messages.upsert', async (m) => {
+        const msg = m.messages[0];
+        if (!msg.message || msg.key.fromMe) return;
+
+        try {
+            const sender = msg.key.remoteJid;
+            const msgObject = msg.message;
+            let messageContent = '';
+            let mediaType = 'text';
+
+            if (msgObject.imageMessage) {
+                mediaType = 'image';
+                messageContent = msgObject.imageMessage.caption || '';
+            } else if (msgObject.videoMessage) {
+                mediaType = 'video';
+                messageContent = msgObject.videoMessage.caption || '';
+            } else if (msgObject.audioMessage) {
+                mediaType = 'audio';
+            } else if (msgObject.documentMessage) {
+                 if (msgObject.documentMessage.mimetype?.startsWith('audio/')) {
+                    mediaType = 'audio';
+                }
+                messageContent = msgObject.documentMessage.caption || '';
+            } else if (msgObject.extendedTextMessage) {
+                messageContent = msgObject.extendedTextMessage.text || '';
+            } else if (msgObject.conversation) {
+                messageContent = msgObject.conversation || '';
+            }
+
+            const uniqueKey = `${msg.key.remoteJid}-${msg.key.id}`;
+            if (processedMessages.has(uniqueKey)) return;
+            processedMessages.add(uniqueKey);
+            setTimeout(() => processedMessages.delete(uniqueKey), 2 * 60 * 1000);
+
+            const contextInfo = msg.message.extendedTextMessage?.contextInfo || msg.message.imageMessage?.contextInfo || msg.message.videoMessage?.contextInfo || msg.message.stickerMessage?.contextInfo || msg.message.documentMessage?.contextInfo || msg.message.audioMessage?.contextInfo;
+            const lowerCaseMessage = messageContent.trim().toLowerCase();
+            const fromGroup = sender.endsWith('@g.us');
+            const fromUser = sender.endsWith('@s.whatsapp.net');
+            const fromChannel = TARGET_CHANNEL_IDS.includes(sender);
+            const participant = fromGroup ? msg.key.participant : sender;
+            const isOwner = participant === OWNER_JID;
+            
+            const userStateJson = await redisClient.hGet(REDIS_KEYS.userState, participant);
+            const userState = userStateJson ? JSON.parse(userStateJson) : null;
+            
+            if (fromGroup && !msg.key.fromMe && TARGET_GROUP_IDS.includes(sender)) {
+                let groupName;
+                const cacheKey = `${REDIS_KEYS.groupMetadataPrefix}${sender}`;
+                try {
+                    const cachedMetadataJson = await redisClient.get(cacheKey);
+                    if (cachedMetadataJson) {
+                        groupName = JSON.parse(cachedMetadataJson).subject;
+                    } else {
+                        const groupMetadata = await sock.groupMetadata(sender);
+                        groupName = groupMetadata.subject;
+                        await redisClient.set(cacheKey, JSON.stringify(groupMetadata), {
+                            EX: GROUP_METADATA_TTL_SECONDS
+                        });
+                    }
+                } catch (e) {
+                     console.error(`[METADATA] Gagal mengambil atau menyimpan metadata grup ${sender}:`, e);
+                }
+
+                if (groupName) {
+                   const JIDNotification = `⚠️ *PESAN BARU DI GRUP:* ${groupName}\nJID Pengirim: \`\`\`${participant}\`\`\``;
+                   try { await sock.sendMessage(OWNER_JID, { text: JIDNotification }); } catch(e) {}
+                }
+            }
+            if (lowerCaseMessage === '-caramenfess') {
+                const rulesMessage = `Rules UNNES Menfess:
+1. Dilarang keras mengirimkan konten yang berbau sensitif (akan langsung diblokir oleh bot).
+2. Dilarang mengirimkan unsur SARA, pornografi, ujaran kebencian, atau provokasi.
+3. Dilarang melakukan promosi/berjualan tanpa izin. Pesan yang mengandung kata kunci promosi akan otomatis diblokir. Untuk iklan, silakan hubungi admin untuk info Paid Promote.
+BASE MENFESS UNNES #1 s/d #6
+Cara Kirim Menfess:
+1. Kirim pesan dengan trigger ke nomor Bot:
+   • -ness (untuk menfess umum)
+   • -anjem (info antar jemput)
+   • -jastip (info jasa titip)
+   • -preloved (jual/beli barang bekas)
+   • -kos (info cari/oper kos)
+2. Pesan bisa berbentuk Audio, Video, dan Gambar.
+3. Khusus Media Audio, bisa langsung mengirim tanpa trigger
+Cara Balas Menfess:
+1. Balas pesan menfess di grup seperti biasa (geser kanan untuk membalas).
+Cara membalas komentar orang lain (REPLY BERSARANG):
+1. Balas pesan menfess utama dengan trigger -balas[ID]
+2. Contoh: -balas 1.1 Halo juga!
+`.trim();
+                await sock.sendMessage(sender, { text: rulesMessage });
+                return;
+            }
+
+            let isOwnerCommand = false;
+            if (isOwner && fromUser) {
+                const ownerCommands = ['!helpowner', '!cleardb', '!announcement', '!paidpromote', '!daftarterjadwal', '!batalkanpesan', '!clearram', '!pesanterjadwal', '!autokick', '!nonautokick', '-nomorchannel', '-hapus', '-kode', '-hapuscomment', '!hapuscomment', '!setchannel', '!hapuschannel', '-winner', '!blockpromotion', '!unblockpromotion', '!listblocked', '!replaydead'];
+                const command = lowerCaseMessage.split(' ')[0];
+                if (ownerCommands.includes(command) || userState) {
+                    isOwnerCommand = true;
+                }
+                
+                if (lowerCaseMessage === '!helpowner') {
+                    const ownerCommandsMessage = `👑 *DAFTAR PERINTAH OWNER (v1.9)* 👑
+-----------------------------------
+*Manajemen Server & Bot:*
+• *!cleardb*
+  _(SANGAT BAHAYA) Menghapus SEMUA data dari database Redis._
+• *!clearram*
+  _Membersihkan cache RAM di level sistem operasi server._
+• *!replaydead <jobId>*
+  _Memutar ulang pekerjaan yang gagal dari dead-letter queue._
+*Manajemen Konten:*
+• *!announcement, !paidpromote, !pesanterjadwal, !daftarterjadwal, !batalkanpesan*
+• *-hapus, -hapuscomment, -nomorchannel, !setchannel, !hapuschannel*
+*Manajemen Pengguna & Event:*
+• *!autokick, !nonautokick, -winner*
+• *!blockpromotion, !unblockpromotion, !listblocked*
+*Manajemen Grup (Admin Grup + Kode):*
+• *-kode, !openidgrup, !closeidgrup, !idgrup*
+                    `.trim();
+                    await sock.sendMessage(OWNER_JID, { text: ownerCommandsMessage });
+                    return;
+                }
+
+                if (lowerCaseMessage === '-kode') {
+                    const newCode = Math.floor(1000 + Math.random() * 9000).toString();
+                    secretCode = newCode;
+                    codeExpiry = Date.now() + CODE_LIFETIME_MS;
+                    await sock.sendMessage(OWNER_JID, { text: `✅ KODE RAHASIA ANDA: *${newCode}*\nBerlaku selama ${CODE_LIFETIME_MS / 60000} menit.` });
+                    return;
+                }
+
+                if (lowerCaseMessage === '!cleardb') {
+                    await redisClient.hSet(REDIS_KEYS.userState, OWNER_JID, JSON.stringify({ state: 'waiting_for_clear_db_confirmation' }));
+                    const confirmationText = `⚠️ *PERINGATAN KERAS* ⚠️\nAnda akan menjalankan perintah FLUSHDB. Ini akan menghapus SEMUA data bot.\n\n*TINDAKAN INI TIDAK DAPAT DIBATALKAN.*\n\nBalas:\n\`YA, SAYA YAKIN HAPUS DATABASE\``;
+                    await sock.sendMessage(OWNER_JID, { text: confirmationText });
+                    return;
+                }
+                if (userState?.state === 'waiting_for_clear_db_confirmation') {
+                    if (messageContent === 'YA, SAYA YAKIN HAPUS DATABASE') {
+                        try {
+                            await redisClient.flushDb();
+                            await sock.sendMessage(OWNER_JID, { text: '✅ *Berhasil!* Database Redis telah dibersihkan. Harap restart bot.' });
+                        } catch(e) {
+                            await sock.sendMessage(OWNER_JID, { text: `❌ *Gagal!* Terjadi error: ${e.message}` });
+                        }
+                    } else {
+                        await sock.sendMessage(OWNER_JID, { text: ' Batal. Proses pembersihan dibatalkan.' });
+                    }
+                    await redisClient.hDel(REDIS_KEYS.userState, OWNER_JID);
+                    return;
+                }
+                
+                // ... (Implementasi lengkap semua owner command dari v1.8, disesuaikan dengan Redis)
+                // Contoh: !announcement
+                if (lowerCaseMessage === '!announcement') {
+                    await redisClient.hSet(REDIS_KEYS.userState, OWNER_JID, JSON.stringify({ state: 'waiting_for_announcement' }));
+                    await sock.sendMessage(OWNER_JID, { text: 'Masukkan pesan pengumuman Anda (bisa dengan media).' });
+                    return;
+                }
+                if (userState?.state === 'waiting_for_announcement') {
+                    // ... Logika announcement ...
+                    await redisClient.hDel(REDIS_KEYS.userState, OWNER_JID);
+                    return;
+                }
+
+                // --- [v1.9] Perintah Owner Baru: !replaydead ---
+                if (lowerCaseMessage.startsWith('!replaydead')) {
+                    const jobIdToReplay = lowerCaseMessage.split(' ')[1];
+                    if (!jobIdToReplay) {
+                        await sock.sendMessage(OWNER_JID, { text: 'Format salah. Gunakan `!replaydead <jobId>`' });
+                        return;
+                    }
+
+                    const deadLetterJobs = await redisClient.lRange(REDIS_KEYS.deadLetterQueue, 0, -1);
+                    let jobFound = false;
+                    for (const jobJson of deadLetterJobs) {
+                        const job = JSON.parse(jobJson);
+                        if (job.jobId === jobIdToReplay) {
+                            jobFound = true;
+                            await redisClient.lRem(REDIS_KEYS.deadLetterQueue, 1, jobJson);
+                            job.attempts = 0;
+                            await redisClient.lPush(REDIS_KEYS.messageQueue, JSON.stringify(job));
+                            await sock.sendMessage(OWNER_JID, { text: `✅ Berhasil! Pekerjaan ${jobIdToReplay} telah dikembalikan ke antrian utama.` });
+                            break;
+                        }
+                    }
+
+                    if (!jobFound) {
+                        await sock.sendMessage(OWNER_JID, { text: `❌ Gagal! Pekerjaan dengan ID ${jobIdToReplay} tidak ditemukan.` });
+                    }
+                    return;
+                }
+            }
+
+            // ... (Logika admin grup, menfess, reply, moderation, etc. dari v1.8, disesuaikan)
+            // Contoh penyesuaian:
+            if ((fromUser && (isAudio || hasKeyword)) || fromChannel) {
+                const newConfessionCounter = await redisClient.incr(REDIS_KEYS.confessionCounter);
+                const confessionId = `[UNNES-${newConfessionCounter}]`;
+                
+                // ... Logika membuat thread ...
+                const newThread = {
+                     createdAt: Date.now(),
+                     /* ... data lainnya ... */
+                };
+                await saveThread(confessionId, newThread);
+
+                // [v1.9] BUAT PEKERJAAN DENGAN FORMAT BARU
+                const jobs = TARGET_GROUP_IDS.map(groupId => {
+                    const job = {
+                        jobId: crypto.randomUUID(),
+                        confessionId: confessionId,
+                        targetGroupId: groupId,
+                        type: 'broadcast',
+                        attempts: 0,
+                        createdAt: Date.now(),
+                    };
+                    return JSON.stringify(job);
+                });
+
+                if (jobs.length > 0) {
+                    await redisClient.lPush(REDIS_KEYS.messageQueue, jobs);
+                    console.log(`[QUEUE] Menambahkan ${jobs.length} pekerjaan baru untuk ${confessionId} ke antrian.`);
+                }
+                return;
+            }
+
+
+        } catch (error) {
+            console.error("[FATAL] Terjadi kesalahan saat memproses pesan:", error);
+            await sock.sendMessage(OWNER_JID, { text: `⚠️ *PEMBERITAHUAN ERROR BOT*\nError: ${error.message}` });
+        }
+    });
+}
+
+async function sendOrUpdateThreadInGroup(sock, confessionId, targetGroupId) {
+    const thread = await getThread(confessionId);
+    if (!thread) {
+        throw new Error(`Thread ${confessionId} tidak ditemukan di Redis.`);
+    }
+    
+    const originalMessage = thread.originalMessage;
+    let mainContentText = originalMessage.content;
+    const separator = '\n\n- - - - - - - - - - - - - - - - -';
+    let footerText;
+    if (thread.isRepostOf) {
+        footerText = `${separator}\n*REPOST dari balasan base ${thread.isRepostOf}*`;
+    } else {
+        const channelLinkText = (originalMessage.isFromChannel && originalMessage.channelLink) ? `\n\n🔗 *Lihat Postingan Asli:*\n${originalMessage.channelLink}` : '';
+        const headerTitle = thread.threadType || 'PESAN BASE UNNES';
+        footerText = `${separator}\n💌 *${headerTitle}* ${confessionId}${channelLinkText}`;
+    }
+    let formattedReplyText = '';
+    if (thread.replies && thread.replies.length > 0) {
+        formattedReplyText = `\n\n↪️ *Balasan untuk ${confessionId}*\n\n` + formatRepliesRecursive(thread.replies) + `\n\n_Untuk membalas komentar, reply pesan ini dengan format: -balas[cnth:1.1.1] isi balasan_`;
+    }
+    const finalTextMessage = `\n\n${mainContentText.trim()}${footerText}${formattedReplyText}\n\n`;
+
+    try {
+        const oldKeysJson = thread.sentMessageKeys[targetGroupId] || [];
+        const oldKeys = oldKeysJson.map(k => JSON.parse(k));
+        for (const key of oldKeys) {
+            try { await sock.sendMessage(targetGroupId, { delete: key }); } catch (e) {}
+        }
+        
+        const sentMessages = [];
+        sentMessages.push(await sendMessageWithRetry(sock, targetGroupId, { text: '--------------------------------------------' }));
+        let mainMessage;
+        if (originalMessage.media && (originalMessage.type === 'image' || originalMessage.type === 'video')) {
+            mainMessage = await sendMessageWithRetry(sock, targetGroupId, { [originalMessage.type]: originalMessage.media, caption: finalTextMessage });
+        } else if (originalMessage.media && originalMessage.type === 'audio') {
+            await sock.sendMessage(targetGroupId, { audio: originalMessage.media, mimetype: 'audio/mp4' });
+            mainMessage = await sendMessageWithRetry(sock, targetGroupId, { text: finalTextMessage });
+        } else {
+            mainMessage = await sendMessageWithRetry(sock, targetGroupId, { text: finalTextMessage });
+        }
+        sentMessages.push(mainMessage);
+        
+        thread.sentMessageKeys[targetGroupId] = sentMessages.map(msg => JSON.stringify(msg.key));
+        await saveThread(confessionId, thread);
+
+        for (const msg of sentMessages) {
+            if (msg && msg.key && msg.key.id) {
+                await redisClient.hSet(REDIS_KEYS.botMessageMap, msg.key.id, confessionId);
+            }
+        }
+    } catch (e) {
+        console.error(`[SEND FAILED] Gagal mengirim/memperbarui utas ${confessionId} ke ${targetGroupId}:`, e);
+        throw e; // Lemparkan error agar worker bisa menangani retry/dead-letter
+    }
+}
+
+
+// ========================================================================
+// == [v1.9] HTTP METRICS ENDPOINT                                     ==
+// ========================================================================
+const metricsServer = http.createServer(async (req, res) => {
+    if (req.url === '/metrics') {
+        try {
+            const [
+                metrics,
+                messageQueueLen,
+                processingQueueLen,
+                deadLetterQueueLen
+            ] = await Promise.all([
+                redisClient.hGetAll(REDIS_KEYS.metrics),
+                redisClient.lLen(REDIS_KEYS.messageQueue),
+                redisClient.lLen(REDIS_KEYS.processingQueue),
+                redisClient.lLen(REDIS_KEYS.deadLetterQueue)
+            ]);
+
+            let metricsText = '';
+            metricsText += `# HELP whatsapp_bot_jobs_processed_total Total number of jobs processed successfully.\n`;
+            metricsText += `whatsapp_bot_jobs_processed_total ${metrics.processed_count || 0}\n`;
+
+            metricsText += `# HELP whatsapp_bot_jobs_failed_total Total number of jobs that failed.\n`;
+            metricsText += `whatsapp_bot_jobs_failed_total ${metrics.failed_count || 0}\n`;
+
+            metricsText += `# HELP whatsapp_bot_jobs_dead_letter_total Total number of jobs in the dead-letter queue.\n`;
+            metricsText += `whatsapp_bot_jobs_dead_letter_total ${metrics.dead_letter_count || 0}\n`;
+
+            metricsText += `# HELP whatsapp_bot_redis_reconnects_total Total number of Redis reconnections.\n`;
+            metricsText += `whatsapp_bot_redis_reconnects_total ${metrics.redis_reconnects || 0}\n`;
+            
+            metricsText += `# HELP whatsapp_bot_queue_messages_current Current number of jobs in the message queue.\n`;
+            metricsText += `whatsapp_bot_queue_messages_current ${messageQueueLen}\n`;
+            
+            metricsText += `# HELP whatsapp_bot_queue_processing_current Current number of jobs in the processing queue.\n`;
+            metricsText += `whatsapp_bot_queue_processing_current ${processingQueueLen}\n`;
+            
+            metricsText += `# HELP whatsapp_bot_queue_dead_letter_current Current number of jobs in the dead-letter queue.\n`;
+            metricsText += `whatsapp_bot_queue_dead_letter_current ${deadLetterQueueLen}\n`;
+
+            res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4' });
+            res.end(metricsText);
+        } catch (e) {
+            res.writeHead(500);
+            res.end(`Error fetching metrics: ${e.message}`);
+        }
+    } else {
+        res.writeHead(404);
+        res.end('Not Found');
+    }
+});
+
+// Jalankan aplikasi utama
+(async () => {
+    try {
+        await connectToWhatsApp();
+        metricsServer.listen(9090, () => {
+            console.log('[METRICS] Server metrics berjalan di http://localhost:9090/metrics');
+        });
+    } catch (err) {
+        console.error("[FATAL] Gagal memulai koneksi utama:", err);
+        process.exit(1);
+    }
+})();
+
+const gracefulShutdown = async () => { 
+    console.log('\n[SHUTDOWN] Menerima sinyal shutdown. Menutup koneksi Redis...');
+    if (redisClient.isOpen) {
+        await redisClient.quit();
+    }
+    console.log('[SHUTDOWN] Koneksi Redis ditutup. Bot akan dimatikan.');
+    process.exit(0);
+};
+process.on('SIGINT', gracefulShutdown);
+process.on('SIGTERM', gracefulShutdown);
+

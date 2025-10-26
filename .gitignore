@@ -1,0 +1,18 @@
+# Folder dependensi Node.js
+node_modules/
+
+# File environment (SANGAT PENTING)
+.env
+
+# Folder sesi Baileys
+baileys_auth_info/
+
+# File-file database JSON
+# Abaikan semua .json, KECUALI file package
+*.json
+!package.json
+!package-lock.json
+
+# File log
+*.log
+npm-debug.log*
